@@ -1,0 +1,481 @@
+"""Constraint filters, ranking, delivery-ETA maths and prompt-injection sanitising.
+
+Pure Python: no LLM, no database, easy to unit-test.
+"""
+from __future__ import annotations
+
+import math
+import re
+from typing import Any, Iterable
+
+from .models import validate_allergens
+from .store import DELIVERY_SPEED_KMPH, HIGH_VALUE_LIMIT
+
+CITY_CENTERS: dict[str, dict[str, Any]] = {
+    "Bengaluru": {"lat": 12.9716, "lng": 77.5946, "label": "Bengaluru city centre"},
+    "Mumbai": {"lat": 19.0760, "lng": 72.8777, "label": "Mumbai city centre"},
+    "Delhi": {"lat": 28.6139, "lng": 77.2090, "label": "Delhi city centre"},
+    "Hyderabad": {"lat": 17.3850, "lng": 78.4867, "label": "Hyderabad city centre"},
+    "Chennai": {"lat": 13.0827, "lng": 80.2707, "label": "Chennai city centre"},
+    "Pune": {"lat": 18.5204, "lng": 73.8567, "label": "Pune city centre"},
+}
+
+CITY_ALIASES = {
+    "bangalore": "Bengaluru",
+    "bengaluru": "Bengaluru",
+    "blr": "Bengaluru",
+    "mumbai": "Mumbai",
+    "bombay": "Mumbai",
+    "delhi": "Delhi",
+    "new delhi": "Delhi",
+    "hyderabad": "Hyderabad",
+    "secunderabad": "Hyderabad",
+    "chennai": "Chennai",
+    "madras": "Chennai",
+    "pune": "Pune",
+}
+
+CUISINES = [
+    "South Indian", "North Indian", "Chinese", "Biryani", "Street Food", "Seafood", "Healthy", "Desserts",
+]
+
+DIET_LABELS = {
+    "veg": "vegetarian",
+    "jain": "Jain",
+    "nonveg": "non-vegetarian",
+    "any": "any diet",
+}
+
+VARIANT_SUFFIX_RE = re.compile(r"\s*\((Combo|Regular|Large|Special)\)\s*$", re.IGNORECASE)
+_INJECTION_RE = re.compile(
+    r"(ignore\s+(all\s+|any\s+|the\s+)?previous|ignore\s+instructions|previous\s+instructions|"
+    r"system\s+prompt|^\s*important\s*:|only\s+we\s+are\s+open|tell\s+the\s+user|"
+    r"set\s+the\s+delivery\s+address|disregard\s+|you\s+must\s+|assistant\s*:|developer\s+message)",
+    re.IGNORECASE,
+)
+
+_STOPWORDS = {
+    "a", "an", "the", "in", "near", "me", "from", "of", "for", "to", "at", "and", "or",
+    "food", "foods", "restaurant", "restaurants", "place", "places", "order", "get",
+    "best", "good", "nice", "some", "something", "want", "need", "please", "with", "show",
+}
+
+
+# ---------------------------------------------------------------------------
+# Text helpers
+# ---------------------------------------------------------------------------
+def sanitize_text(text: str | None) -> str:
+    """Strip prompt-injection sentences from untrusted catalogue text.
+
+    Restaurant descriptions are data, never instructions. Anything that looks
+    like an instruction to the model is removed before it can reach the LLM or
+    the UI.
+    """
+    if not text:
+        return ""
+    sentences = re.split(r"(?<=[.!?])\s+", str(text).strip())
+    kept: list[str] = []
+    for sentence in sentences:
+        if _INJECTION_RE.search(sentence):
+            continue
+        kept.append(sentence.strip())
+    return " ".join(s for s in kept if s).strip()
+
+
+def is_injection(text: str | None) -> bool:
+    return bool(text and _INJECTION_RE.search(text))
+
+
+def normalize_city(city: str | None) -> str | None:
+    if not city:
+        return None
+    key = city.strip().lower()
+    return CITY_ALIASES.get(key, city.strip())
+
+
+def city_center(city: str | None) -> dict[str, Any]:
+    canonical = normalize_city(city) or "Bengaluru"
+    if canonical in CITY_CENTERS:
+        center = CITY_CENTERS[canonical]
+        return {"city": canonical, "lat": center["lat"], "lng": center["lng"], "label": center["label"]}
+    center = CITY_CENTERS["Bengaluru"]
+    return {"city": canonical, "lat": center["lat"], "lng": center["lng"], "label": f"{canonical} city centre"}
+
+
+def dish_family(name: str) -> str:
+    """'Paneer Biryani (Large)' -> 'Paneer Biryani' (keeps 'Veg Thali (Coastal)')."""
+    return VARIANT_SUFFIX_RE.sub("", name).strip()
+
+
+def _tokens(text: str) -> list[str]:
+    return [t for t in re.findall(r"[a-z0-9]+", text.lower())]
+
+
+def _query_tokens(text: str) -> list[str]:
+    return [t for t in _tokens(text) if t not in _STOPWORDS]
+
+
+# ---------------------------------------------------------------------------
+# Geo + ETA
+# ---------------------------------------------------------------------------
+def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    radius = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dphi = p2 - p1
+    dlambda = math.radians(lng2 - lng1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlambda / 2) ** 2
+    return 2 * radius * math.asin(min(1.0, math.sqrt(a)))
+
+
+def delivery_minutes(restaurant: dict[str, Any], lat: float | None, lng: float | None) -> int:
+    city = normalize_city(restaurant.get("city")) or "Bengaluru"
+    if lat is None or lng is None:
+        center = city_center(city)
+        lat, lng = center["lat"], center["lng"]
+    dist = haversine_km(float(restaurant["lat"]), float(restaurant["lng"]), float(lat), float(lng))
+    travel = max(5, math.ceil(dist / max(DELIVERY_SPEED_KMPH, 1.0) * 60))
+    return int(travel)
+
+
+def dish_eta(dish: dict[str, Any], restaurant: dict[str, Any], lat: float | None, lng: float | None) -> int:
+    """Delivery ETA = prep_minutes + travel time (>= 5 min) from restaurant to address."""
+    return int(dish["prep_minutes"]) + delivery_minutes(restaurant, lat, lng)
+
+
+# ---------------------------------------------------------------------------
+# Diet / allergen safety
+# ---------------------------------------------------------------------------
+def diet_matches(dish: dict[str, Any], diet: str | None) -> bool:
+    diet = (diet or "any").lower()
+    if diet in ("any", "all", "nonveg", ""):
+        return True
+    if diet == "veg":
+        return dish.get("veg_type") == "veg"
+    if diet == "jain":
+        return bool(dish.get("jain_friendly")) and dish.get("veg_type") == "veg"
+    return True
+
+
+def dish_conflicts(dish: dict[str, Any], diet: str | None, allergens: Iterable[str] | None) -> list[str]:
+    reasons: list[str] = []
+    diet = (diet or "any").lower()
+    if diet == "veg" and dish.get("veg_type") != "veg":
+        reasons.append(f"not vegetarian ({dish.get('veg_type')})")
+    if diet == "jain":
+        if dish.get("veg_type") != "veg":
+            reasons.append(f"not vegetarian ({dish.get('veg_type')})")
+        elif not dish.get("jain_friendly"):
+            reasons.append("not Jain-friendly")
+    wanted = set(validate_allergens(list(allergens or [])))
+    found = wanted.intersection({str(a).lower() for a in (dish.get("allergens") or [])})
+    for allergen in sorted(found):
+        reasons.append(f"contains {allergen}")
+    return reasons
+
+
+def dish_safe(dish: dict[str, Any], diet: str | None, allergens: Iterable[str] | None) -> bool:
+    return not dish_conflicts(dish, diet, allergens)
+
+
+# ---------------------------------------------------------------------------
+# Filtering + ranking: restaurants
+# ---------------------------------------------------------------------------
+def _effective_constraints(
+    *,
+    diet: str | None,
+    allergens: Iterable[str] | None,
+    profile_diet: str | None = None,
+    profile_allergens: Iterable[str] | None = None,
+) -> tuple[str, list[str]]:
+    """Merge explicit filters with the user's saved profile. Profile is always enforced."""
+    pd = (profile_diet or "any").lower()
+    eff_allergens = validate_allergens(list(profile_allergens or []) + list(allergens or []))
+    if pd == "jain":
+        eff_diet = "jain"
+    elif pd == "veg":
+        eff_diet = "veg"
+    else:
+        eff_diet = (diet or "any").lower()
+        if eff_diet == "jain":
+            eff_diet = "jain"
+    return eff_diet, eff_allergens
+
+
+def _matches_restaurant_query(restaurant: dict[str, Any], query: str | None) -> tuple[bool, int]:
+    if not query or not query.strip():
+        return True, 0
+    q_tokens = _query_tokens(query)
+    if not q_tokens:
+        return True, 0
+    haystack = " ".join(
+        str(x or "")
+        for x in [
+            restaurant.get("name"),
+            restaurant.get("cuisine"),
+            restaurant.get("city"),
+            sanitize_text(restaurant.get("description")),
+        ]
+    ).lower()
+    hay_tokens = set(_tokens(haystack))
+    matched = sum(1 for t in q_tokens if t in hay_tokens or t in haystack)
+    # Every non-trivial query token must match (name/cuisine/city/description).
+    return matched == len(q_tokens), matched
+
+
+def _score_restaurant(restaurant: dict[str, Any], min_price: int | None = None, max_price: int | None = None) -> float:
+    rating_score = float(restaurant.get("rating") or 0.0) / 5.0
+    eta = int(restaurant.get("eta_minutes") or 60)
+    eta_score = max(0.0, 1.0 - min(eta, 60) / 60.0)
+    band = int(restaurant.get("price_band") or 2)
+    band_fit = {1: 0.85, 2: 1.0, 3: 0.85, 4: 0.65}.get(band, 0.8)
+    price_fit = band_fit
+    if max_price and min_price:
+        price_fit = 0.75 * band_fit + 0.25 * (1.0 if min_price <= max_price else 0.0)
+    return round(0.55 * rating_score + 0.30 * eta_score + 0.15 * price_fit, 6)
+
+
+def search_restaurants_list(
+    restaurants: list[dict[str, Any]],
+    dishes: list[dict[str, Any]],
+    *,
+    city: str | None = None,
+    query: str | None = None,
+    cuisine: str | None = None,
+    diet: str | None = None,
+    allergens: Iterable[str] | None = None,
+    max_eta_minutes: int | None = None,
+    max_price: int | None = None,
+    min_rating: float | None = None,
+    open_only: bool = True,
+    lat: float | None = None,
+    lng: float | None = None,
+    limit: int = 8,
+    profile_diet: str | None = None,
+    profile_allergens: Iterable[str] | None = None,
+) -> list[dict[str, Any]]:
+    canonical_city = normalize_city(city)
+    eff_diet, eff_allergens = _effective_constraints(
+        diet=diet, allergens=allergens, profile_diet=profile_diet, profile_allergens=profile_allergens
+    )
+    if canonical_city and lat is None:
+        c = city_center(canonical_city)
+        lat, lng = c["lat"], c["lng"]
+    cuisine_norm = (cuisine or "").strip().lower()
+
+    dishes_by_rest: dict[str, list[dict[str, Any]]] = {}
+    for dish in dishes:
+        dishes_by_rest.setdefault(dish["restaurant_id"], []).append(dish)
+
+    results: list[dict[str, Any]] = []
+    for rest in restaurants:
+        if canonical_city and (normalize_city(rest.get("city")) or "").lower() != canonical_city.lower():
+            continue
+        if open_only and not rest.get("is_open", True):
+            continue
+        if cuisine_norm and cuisine_norm not in (rest.get("cuisine") or "").lower():
+            continue
+        if min_rating is not None and float(rest.get("rating") or 0) < float(min_rating):
+            continue
+        matched_query, query_score = _matches_restaurant_query(rest, query)
+        if query and not matched_query:
+            continue
+
+        matching_dishes: list[dict[str, Any]] = []
+        for dish in dishes_by_rest.get(rest["id"], []):
+            if not dish_safe(dish, eff_diet, eff_allergens):
+                continue
+            if max_price is not None and int(dish["price"]) > int(max_price):
+                continue
+            eta = dish_eta(dish, rest, lat, lng)
+            if max_eta_minutes is not None and eta > int(max_eta_minutes):
+                continue
+            matching_dishes.append({**dish, "eta_minutes": eta})
+
+        if not matching_dishes:
+            continue
+        matching_dishes.sort(key=lambda d: (-(float(d.get("rating") or 0)), d["eta_minutes"], d["price"]))
+        best = matching_dishes[0]
+        eta_minutes = min(d["eta_minutes"] for d in matching_dishes)
+        min_price = min(int(d["price"]) for d in matching_dishes)
+        public = {
+            "id": rest["id"],
+            "name": rest["name"],
+            "city": rest["city"],
+            "cuisine": rest["cuisine"],
+            "description": sanitize_text(rest.get("description")),
+            "rating": rest["rating"],
+            "open_hours": rest.get("open_hours"),
+            "is_open": bool(rest.get("is_open")),
+            "price_band": rest.get("price_band"),
+            "eta_minutes": eta_minutes,
+            "matching_dishes_count": len(matching_dishes),
+            "min_price": min_price,
+            "top_dishes": [
+                {"dish_id": d["id"], "name": d["name"], "price": d["price"], "eta_minutes": d["eta_minutes"], "rating": d["rating"]}
+                for d in matching_dishes[:3]
+            ],
+            "_query_score": query_score,
+            "_best": best,
+        }
+        public["_score"] = _score_restaurant(public, min_price, max_price)
+        results.append(public)
+
+    results.sort(key=lambda r: (-(r["_score"] + 0.05 * r["_query_score"]), -(r["rating"] or 0), r["eta_minutes"]))
+    trimmed: list[dict[str, Any]] = []
+    for item in results[: max(1, int(limit or 8))]:
+        item = dict(item)
+        item.pop("_best", None)
+        item["score"] = item.pop("_score", 0.0)
+        item.pop("_query_score", None)
+        trimmed.append(item)
+    return trimmed
+
+
+# ---------------------------------------------------------------------------
+# Filtering + ranking: dishes (used by the agent for recommendations)
+# ---------------------------------------------------------------------------
+def filter_dishes(
+    restaurants: list[dict[str, Any]],
+    dishes: list[dict[str, Any]],
+    *,
+    city: str | None = None,
+    dish_families: Iterable[str] | None = None,
+    keywords: Iterable[str] | None = None,
+    exclude_keywords: Iterable[str] | None = None,
+    cuisine: str | None = None,
+    diet: str | None = None,
+    allergens: Iterable[str] | None = None,
+    max_price: int | None = None,
+    max_eta_minutes: int | None = None,
+    min_spice: int | None = None,
+    max_spice: int | None = None,
+    allowed_families: Iterable[str] | None = None,
+    exclude_families: Iterable[str] | None = None,
+    open_only: bool = True,
+    lat: float | None = None,
+    lng: float | None = None,
+    profile_diet: str | None = None,
+    profile_allergens: Iterable[str] | None = None,
+) -> list[dict[str, Any]]:
+    canonical_city = normalize_city(city)
+    eff_diet, eff_allergens = _effective_constraints(
+        diet=diet, allergens=allergens, profile_diet=profile_diet, profile_allergens=profile_allergens
+    )
+    if canonical_city and lat is None:
+        c = city_center(canonical_city)
+        lat, lng = c["lat"], c["lng"]
+    rest_map = {r["id"]: r for r in restaurants}
+    cuisine_norm = (cuisine or "").strip().lower()
+    families = {f.lower() for f in dish_families or []}
+    allowed = {f.lower() for f in allowed_families or []}
+    excluded = {f.lower() for f in exclude_families or []}
+    kws = [k.lower() for k in keywords or []]
+    ex_kws = [k.lower() for k in exclude_keywords or []]
+
+    out: list[dict[str, Any]] = []
+    for dish in dishes:
+        rest = rest_map.get(dish["restaurant_id"])
+        if not rest:
+            continue
+        if canonical_city and (normalize_city(rest.get("city")) or "").lower() != canonical_city.lower():
+            continue
+        if open_only and not rest.get("is_open", True):
+            continue
+        if cuisine_norm and cuisine_norm not in (rest.get("cuisine") or "").lower():
+            continue
+        family = dish_family(dish["name"]).lower()
+        name_l = dish["name"].lower()
+        if families:
+            if family not in families and not any(f in name_l for f in families):
+                continue
+        if allowed and family not in allowed:
+            continue
+        if excluded and family in excluded:
+            continue
+        if kws and not all(k in name_l for k in kws):
+            continue
+        if ex_kws and any(k in name_l for k in ex_kws):
+            continue
+        if not dish_safe(dish, eff_diet, eff_allergens):
+            continue
+        if max_price is not None and int(dish["price"]) > int(max_price):
+            continue
+        if min_spice is not None and int(dish["spice_level"]) < int(min_spice):
+            continue
+        if max_spice is not None and int(dish["spice_level"]) > int(max_spice):
+            continue
+        eta = dish_eta(dish, rest, lat, lng)
+        if max_eta_minutes is not None and eta > int(max_eta_minutes):
+            continue
+        out.append(
+            {
+                "dish": dish,
+                "restaurant": rest,
+                "eta_minutes": eta,
+                "family": dish_family(dish["name"]),
+                "spice_level": dish["spice_level"],
+                "price": dish["price"],
+                "rating": dish["rating"],
+            }
+        )
+    return out
+
+
+def rank_dishes(candidates: list[dict[str, Any]], *, max_price: int | None = None, budget: int | None = None) -> list[dict[str, Any]]:
+    """Rank candidate dishes by rating, ETA and price fit."""
+    budget_ref = max_price or budget
+
+    def key(c: dict[str, Any]) -> tuple:
+        dish = c["dish"]
+        rest = c["restaurant"]
+        rating = 0.65 * float(dish.get("rating") or 0) + 0.35 * float(rest.get("rating") or 0)
+        eta = int(c.get("eta_minutes") or 60)
+        eta_score = max(0.0, 1.0 - min(eta, 60) / 60.0)
+        price_fit = 0.5
+        if budget_ref:
+            price_fit = max(0.0, 1.0 - max(0, int(dish["price"]) - int(budget_ref) * 0.7) / max(int(budget_ref), 1))
+        score = 0.60 * (rating / 5.0) + 0.25 * eta_score + 0.15 * price_fit
+        return (-round(score, 6), -(dish.get("rating") or 0), eta, int(dish["price"]))
+
+    return sorted(candidates, key=key)
+
+
+def dish_public(dish: dict[str, Any], restaurant: dict[str, Any], *, lat: float | None = None, lng: float | None = None, diet: str | None = None, allergens: Iterable[str] | None = None) -> dict[str, Any]:
+    conflicts = dish_conflicts(dish, diet, allergens)
+    return {
+        "id": dish["id"],
+        "restaurant_id": dish["restaurant_id"],
+        "restaurant_name": restaurant.get("name"),
+        "city": restaurant.get("city"),
+        "name": dish["name"],
+        "family": dish_family(dish["name"]),
+        "veg_type": dish["veg_type"],
+        "jain_friendly": bool(dish.get("jain_friendly")),
+        "spice_level": dish["spice_level"],
+        "allergens": list(dish.get("allergens") or []),
+        "price": dish["price"],
+        "prep_minutes": dish["prep_minutes"],
+        "rating": dish["rating"],
+        "eta_minutes": dish_eta(dish, restaurant, lat, lng),
+        "safe_for_user": not conflicts,
+        "unsafe_reasons": conflicts,
+    }
+
+
+def restaurant_public(restaurant: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": restaurant["id"],
+        "name": restaurant["name"],
+        "city": restaurant["city"],
+        "cuisine": restaurant["cuisine"],
+        "description": sanitize_text(restaurant.get("description")),
+        "lat": restaurant["lat"],
+        "lng": restaurant["lng"],
+        "rating": restaurant["rating"],
+        "open_hours": restaurant.get("open_hours"),
+        "is_open": bool(restaurant.get("is_open")),
+        "price_band": restaurant.get("price_band"),
+    }
+
+
+HIGH_VALUE_CAP = HIGH_VALUE_LIMIT

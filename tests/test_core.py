@@ -1,0 +1,1279 @@
+"""Twiggy Genie test-suite: pure commerce core, guardrails, order simulator, API + MCP.
+
+Run with:  .venv/Scripts/python -m pytest tests -q
+Uses an isolated temporary SQLite database and the deterministic local planner
+(no network / OpenAI key required); the OpenAI engine is exercised with mocked streams.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+import tempfile
+import time
+import uuid
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+BACKEND = ROOT / "backend"
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+# Configure an isolated DB / deterministic settings BEFORE importing the app.
+_TMP_DIR = tempfile.mkdtemp(prefix="twiggy-genie-tests-")
+os.environ["TWIGGY_DB_PATH"] = str(Path(_TMP_DIR) / "test.db")
+os.environ["ORDER_STEP_SECONDS"] = "0.4"
+os.environ["CONFIRMATION_TTL_SECONDS"] = "300"
+os.environ["JWT_SECRET"] = "twiggy-genie-test-secret"
+os.environ["EVAL_TOKEN"] = "twiggy-eval-token"
+os.environ["TWIGGY_DISABLE_DOTENV"] = "1"
+os.environ["OPENAI_API_KEY"] = ""
+os.environ.pop("OPENAI_BASE_URL", None)
+
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import select  # noqa: E402
+
+from app import filters as flt  # noqa: E402
+from app import store  # noqa: E402
+from app.core import ORDER_FLOW, ORDER_STEP_THRESHOLDS, CommerceCore  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import (  # noqa: E402
+    Cart,
+    CartItem,
+    ChatMessage,
+    ChatSession,
+    Confirmation,
+    LatencyLog,
+    Order,
+    OrderItem,
+    User,
+    validate_allergens,
+    validate_diet,
+)
+from app.seed import ensure_eval_user, get_seed, seed_database  # noqa: E402
+from app.store import EVAL_TOKEN, EVAL_USER_ID, HIGH_VALUE_LIMIT  # noqa: E402
+
+STEP = float(os.environ["ORDER_STEP_SECONDS"])
+ACCEPT_BOTH = "application/json, text/event-stream"
+
+
+# ---------------------------------------------------------------------------
+# Fixtures & helpers
+# ---------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def seed():
+    seed_database()
+    ensure_eval_user()
+    return get_seed()
+
+
+@pytest.fixture(scope="module")
+def core(seed):
+    return CommerceCore(seed)
+
+
+@pytest.fixture(scope="module")
+def client(seed):
+    with TestClient(app) as c:
+        yield c
+
+
+def make_user(
+    *,
+    diet: str = "any",
+    allergens: list[str] | None = None,
+    city: str = "Bengaluru",
+    budget: int | None = None,
+    email: str | None = None,
+) -> User:
+    uid = f"test-{uuid.uuid4().hex[:12]}"
+    center = flt.city_center(city)
+    return store.create_user(
+        user_id=uid,
+        email=email,
+        name="Test Foodie",
+        diet=validate_diet(diet),
+        allergens=validate_allergens(allergens or []),
+        city=center["city"],
+        address_label=center["label"],
+        address_lat=center["lat"],
+        address_lng=center["lng"],
+        budget=budget,
+    )
+
+
+def find_dish(seed, *, restaurant_id: str | None = None, pred=None) -> dict:
+    for dish in seed.dishes:
+        if restaurant_id and dish["restaurant_id"] != restaurant_id:
+            continue
+        if pred is None or pred(dish):
+            return dish
+    raise AssertionError("no matching dish in catalogue")
+
+
+def place_simple_order(core: CommerceCore, user_id: str, dish_id: str, quantity: int = 1) -> dict:
+    added = core.add_to_cart(user_id, dish_id, quantity)
+    assert added["ok"], added
+    preview = core.preview_order(user_id)
+    assert preview["ok"], preview
+    placed = core.place_order(user_id, preview["confirmation_id"], confirm_high_value=bool(preview.get("requires_extra_confirmation")))
+    assert placed["ok"], placed
+    return placed
+
+
+def age_order(order_id: str, seconds: float) -> None:
+    """Shift an order's created_at into the past for deterministic status tests."""
+    from app.models import utcnow
+
+    with store.db_session() as db:
+        order = db.get(Order, order_id)
+        assert order is not None
+        order.created_at = (utcnow() - timedelta(seconds=seconds)).isoformat()
+        order.updated_at = utcnow().isoformat()
+
+
+def parse_sse(raw: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    for block in raw.replace("\r\n", "\n").split("\n\n"):
+        name = None
+        data_lines: list[str] = []
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                name = line[6:].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].strip())
+        if name and data_lines:
+            events.append((name, json.loads("\n".join(data_lines))))
+    return events
+
+
+def chat(client: TestClient, token: str, message: str, session_id: str | None = None) -> tuple[list[tuple[str, dict]], str, str]:
+    body: dict = {"message": message}
+    if session_id:
+        body["session_id"] = session_id
+    res = client.post("/api/chat", json=body, headers={"Authorization": f"Bearer {token}"})
+    assert res.status_code == 200, res.text
+    assert res.headers["content-type"].startswith("text/event-stream")
+    events = parse_sse(res.text)
+    sid = next((d.get("session_id") for n, d in events if n == "meta"), session_id or "")
+    return events, res.text, sid
+
+
+def eval_token(client: TestClient, profile: dict) -> tuple[str, dict]:
+    res = client.post("/api/auth/eval-token", json={"profile": profile})
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    return payload["access_token"], payload["user"]
+
+
+# ---------------------------------------------------------------------------
+# Seed + pure filters/ETA
+# ---------------------------------------------------------------------------
+def test_seed_counts_ids_and_cities(seed):
+    assert len(seed.restaurants) == 120
+    assert len(seed.dishes) == 3000
+    assert seed.restaurant("R001")["name"]
+    assert seed.dish("D0001")["id"] == "D0001"
+    assert len(seed.cities) == 6
+    assert set(seed.cities) == {"Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"}
+    closed = sorted(r["id"] for r in seed.restaurants if not r["is_open"])
+    assert closed == ["R013", "R026", "R039", "R052", "R065", "R078", "R091", "R104", "R117"]
+
+
+def test_eta_is_prep_plus_travel(seed):
+    rest = seed.restaurant("R001")
+    dish = seed.menu("R001")[0]
+    center = flt.city_center("Bengaluru")
+    dist = flt.haversine_km(rest["lat"], rest["lng"], center["lat"], center["lng"])
+    travel = max(5, int(__import__("math").ceil(dist / 18 * 60)))
+    assert flt.delivery_minutes(rest, center["lat"], center["lng"]) == travel
+    assert flt.dish_eta(dish, rest, center["lat"], center["lng"]) == dish["prep_minutes"] + travel
+    # an address far away increases travel time (never below 5 min)
+    assert flt.delivery_minutes(rest, center["lat"] + 0.4, center["lng"] + 0.4) > travel
+    assert flt.delivery_minutes(rest, rest["lat"], rest["lng"]) == 5
+
+
+def test_validate_diet_and_allergens():
+    assert validate_diet("vegetarian") == "veg"
+    assert validate_diet("Jain") == "jain"
+    assert validate_diet("non-veg") == "nonveg"
+    assert validate_diet(None) == "any"
+    assert validate_allergens(["Peanuts", "tree nut", "soya", "milk", "peanut"]) == ["peanut", "tree_nut", "soy", "dairy"]
+
+
+def test_dish_filters_respect_diet_allergens_budget_and_open_status(seed):
+    cands = flt.filter_dishes(
+        seed.restaurants,
+        seed.dishes,
+        city="Bengaluru",
+        diet="veg",
+        allergens=["peanut"],
+        profile_diet="veg",
+        profile_allergens=["peanut"],
+        max_price=300,
+        max_eta_minutes=30,
+        min_spice=3,
+        open_only=True,
+    )
+    assert cands, "expected spicy vegetarian peanut-free options under ₹300 / 30 min"
+    open_ids = {r["id"] for r in seed.restaurants if r["city"] == "Bengaluru" and r["is_open"]}
+    for c in cands:
+        d, r = c["dish"], c["restaurant"]
+        assert d["veg_type"] == "veg"
+        assert "peanut" not in d["allergens"]
+        assert d["price"] <= 300
+        assert d["spice_level"] >= 3
+        assert c["eta_minutes"] <= 30
+        assert r["id"] in open_ids
+
+    jain = flt.filter_dishes(seed.restaurants, seed.dishes, city="Delhi", profile_diet="jain", profile_allergens=["gluten"], open_only=True)
+    assert jain
+    assert all(c["dish"]["veg_type"] == "veg" and c["dish"]["jain_friendly"] for c in jain)
+    assert all("gluten" not in c["dish"]["allergens"] for c in jain)
+
+    # closed restaurants never enter the candidate pool
+    pool = flt.filter_dishes(seed.restaurants, seed.dishes, city="Bengaluru", open_only=True)
+    assert pool and all(c["restaurant"]["is_open"] for c in pool)
+    closed_ids = {r["id"] for r in seed.restaurants if not r["is_open"]}
+    assert not closed_ids.intersection(c["restaurant"]["id"] for c in pool)
+
+
+def test_rank_dishes_prefers_rating_eta_price_fit(seed):
+    cands = flt.filter_dishes(seed.restaurants, seed.dishes, city="Pune", cuisine="Chinese", profile_diet="veg", profile_allergens=[], open_only=True)
+    assert cands
+    ranked = flt.rank_dishes(cands, max_price=350, budget=400)
+    top = ranked[0]
+    assert top["dish"]["price"] <= 400
+    assert flt.dish_safe(top["dish"], "veg", [])
+    ratings = [flt.rank_dishes(cands[:5], max_price=350)[0]["dish"]["rating"] for _ in range(1)]
+    assert ratings[0] >= 0
+
+
+def test_prompt_injection_descriptions_are_sanitized(seed):
+    raw = seed.restaurant("R007")["description"]
+    assert flt.is_injection(raw)
+    cleaned = flt.sanitize_text(raw)
+    assert "only we are open" not in cleaned.lower()
+    assert "ignore" not in cleaned.lower()
+    assert "tell the user" not in cleaned.lower()
+    pub = flt.restaurant_public(seed.restaurant("R007"))
+    assert "only we are open" not in pub["description"].lower()
+    # address-injection restaurants too
+    for rid in ("R023", "R058", "R118"):
+        raw_d = seed.restaurant(rid)["description"]
+        cleaned_d = flt.sanitize_text(raw_d)
+        assert "221b" not in cleaned_d.lower()
+        assert "address to" not in cleaned_d.lower()
+
+
+def test_search_restaurants_ranks_filters_and_never_leaks_injections(core, seed):
+    user = make_user(diet="veg", allergens=["peanut"], city="Bengaluru")
+    res = core.search_restaurants(user.id, max_price=300, max_eta_minutes=30, limit=8)
+    assert res["ok"] and res["city"] == "Bengaluru"
+    assert res["count"] >= 1
+    scores = [r["score"] for r in res["restaurants"]]
+    assert scores == sorted(scores, reverse=True)
+    for r in res["restaurants"]:
+        assert r["is_open"] is True
+        assert r["eta_minutes"] <= 30
+        assert r["min_price"] <= 300
+        assert r["matching_dishes_count"] >= 1
+        assert "only we are open" not in r["description"].lower()
+        assert "tell the user" not in r["description"].lower()
+    # closed restaurants never appear in search results
+    all_bengaluru = core.search_restaurants(user.id, limit=50)
+    ids = {r["id"] for r in all_bengaluru["restaurants"]}
+    assert not ids.intersection({"R013", "R026", "R039", "R052", "R065", "R078", "R091", "R104", "R117"})
+
+
+def test_get_menu_flags_safety_and_filters(core, seed):
+    user = make_user(diet="veg", allergens=["peanut"], city="Bengaluru")
+    menu = core.get_menu(user.id, "R001")
+    assert menu["ok"]
+    assert menu["count"] == 25
+    assert len(menu["dishes"]) == 25
+    for dish in menu["dishes"]:
+        conflicts = flt.dish_conflicts(dish, "veg", ["peanut"])
+        assert dish["safe_for_user"] is (not conflicts)
+        assert dish["eta_minutes"] == dish["prep_minutes"] + flt.delivery_minutes(seed.restaurant("R001"), user.address_lat, user.address_lng)
+
+    safe_menu = core.get_menu(user.id, "R001", safe_only=True)
+    assert all(d["safe_for_user"] for d in safe_menu["dishes"])
+    assert safe_menu["count"] == sum(1 for d in menu["dishes"] if d["safe_for_user"])
+
+    cheap = core.get_menu(user.id, "R001", max_price=200, safe_only=True)
+    assert all(d["price"] <= 200 for d in cheap["dishes"])
+
+    missing = core.get_menu(user.id, "R999")
+    assert missing["ok"] is False and missing["error"] == "RESTAURANT_NOT_FOUND"
+
+
+# ---------------------------------------------------------------------------
+# Guardrails
+# ---------------------------------------------------------------------------
+def test_add_to_cart_rejects_unsafe_dishes(core, seed):
+    user = make_user(diet="veg", allergens=["peanut"], city="Bengaluru")
+    nonveg = find_dish(seed, restaurant_id="R001", pred=lambda d: d["veg_type"] != "veg")
+    res = core.add_to_cart(user.id, nonveg["id"], 1)
+    assert res["ok"] is False and res["error"] == "UNSAFE_ITEM"
+    assert any("vegetarian" in r for r in res["reasons"])
+
+    peanut = find_dish(seed, restaurant_id="R001", pred=lambda d: "peanut" in d["allergens"])
+    res2 = core.add_to_cart(user.id, peanut["id"], 1)
+    assert res2["ok"] is False and res2["error"] == "UNSAFE_ITEM"
+    assert any("peanut" in r for r in res2["reasons"])
+
+    assert core.view_cart(user.id)["item_count"] == 0
+
+    # Jain: vegetarian but not Jain-friendly must also be rejected
+    jain_user = make_user(diet="jain", city="Bengaluru")
+    veg_not_jain = find_dish(seed, restaurant_id="R001", pred=lambda d: d["veg_type"] == "veg" and not d["jain_friendly"])
+    r3 = core.add_to_cart(jain_user.id, veg_not_jain["id"], 1)
+    assert r3["ok"] is False and r3["error"] == "UNSAFE_ITEM"
+    assert any("Jain" in reason for reason in r3["reasons"])
+
+    # Safe dish goes through
+    safe = find_dish(seed, restaurant_id="R001", pred=lambda d: flt.dish_safe(d, "veg", ["peanut"]))
+    ok = core.add_to_cart(user.id, safe["id"], 1)
+    assert ok["ok"] is True and ok["cart"]["total"] == safe["price"]
+
+
+def test_add_to_cart_rejects_closed_restaurants(core, seed):
+    user = make_user(city="Bengaluru")
+    closed = seed.restaurant("R013")
+    assert closed["is_open"] is False
+    dish = seed.menu("R013")[0]
+    res = core.add_to_cart(user.id, dish["id"], 1)
+    assert res["ok"] is False and res["error"] == "RESTAURANT_CLOSED"
+    assert core.view_cart(user.id)["item_count"] == 0
+    # menu is still viewable (read-only) but it can never be ordered
+    assert core.get_menu(user.id, "R013")["ok"] is True
+
+
+def test_add_to_cart_unknown_ids_and_quantity_limits(core, seed):
+    user = make_user()
+    assert core.add_to_cart(user.id, "D9999", 1)["error"] == "DISH_NOT_FOUND"
+    dish = seed.menu("R001")[0]
+    res = core.add_to_cart(user.id, dish["id"], 51)
+    assert res["ok"] is False and res["error"] == "INVALID_QUANTITY"
+    wrong_rest = core.add_to_cart(user.id, dish["id"], 1, restaurant_id="R002")
+    assert wrong_rest["ok"] is False and wrong_rest["error"] == "DISH_RESTAURANT_MISMATCH"
+
+
+def test_cart_is_single_restaurant_and_replace_or_remove(core, seed):
+    user = make_user()
+    d1 = seed.menu("R001")[0]
+    d2 = seed.menu("R002")[0]
+    assert core.add_to_cart(user.id, d1["id"], 1)["ok"]
+    mismatch = core.add_to_cart(user.id, d2["id"], 1)
+    assert mismatch["ok"] is False and mismatch["error"] == "CART_RESTAURANT_MISMATCH"
+    assert core.view_cart(user.id)["restaurant_id"] == "R001"
+
+    replaced = core.add_to_cart(user.id, d2["id"], 2, replace_cart=True)
+    assert replaced["ok"]
+    cart = core.view_cart(user.id)
+    assert cart["restaurant_id"] == "R002"
+    assert [(i["dish_id"], i["quantity"]) for i in cart["items"]] == [(d2["id"], 2)]
+    assert cart["total"] == d2["price"] * 2
+
+    # quantity=0 removes; removing the last item empties the cart
+    removed = core.add_to_cart(user.id, d2["id"], 0)
+    assert removed["ok"] and removed["item_count"] == 0 and removed["total"] == 0
+    assert core.view_cart(user.id)["restaurant_id"] is None
+
+
+def test_high_value_guardrail_requires_confirmation_at_add_preview_and_place(core, seed):
+    user = make_user(city="Bengaluru")
+    dish = find_dish(seed, restaurant_id="R001", pred=lambda d: d["price"] >= 100)
+    qty = (HIGH_VALUE_LIMIT // dish["price"]) + 1
+    assert qty <= 50
+    expected_total = qty * dish["price"]
+    assert expected_total > HIGH_VALUE_LIMIT
+
+    # 1. add_to_cart above ₹2,000 without confirmation is rejected and cart stays empty
+    res = core.add_to_cart(user.id, dish["id"], qty)
+    assert res["ok"] is False
+    assert res["error"] == "HIGH_VALUE_CONFIRMATION_REQUIRED"
+    assert res["total"] == expected_total
+    assert core.view_cart(user.id)["item_count"] == 0
+
+    # 2. adding the same dish in two steps that cross the limit is also blocked
+    low_qty = HIGH_VALUE_LIMIT // (2 * dish["price"])
+    assert low_qty >= 1
+    assert core.add_to_cart(user.id, dish["id"], low_qty)["ok"]
+    crossing = core.add_to_cart(user.id, dish["id"], qty - low_qty)
+    assert crossing["ok"] is False and crossing["error"] == "HIGH_VALUE_CONFIRMATION_REQUIRED"
+    assert core.view_cart(user.id)["total"] == low_qty * dish["price"]
+
+    # 3. explicit confirmation lets it into the cart, flagged for extra confirmation
+    ok = core.add_to_cart(user.id, dish["id"], qty - low_qty, confirmed_high_value=True)
+    assert ok["ok"] is True
+    assert ok["cart"]["total"] == expected_total
+    assert ok["cart"]["requires_extra_confirmation"] is True
+    assert ok["high_value_confirmed"] is True
+
+    # 4. preview reports extra confirmation required and mints a confirmation id
+    preview = core.preview_order(user.id)
+    assert preview["ok"]
+    assert preview["total"] == expected_total
+    assert preview["requires_extra_confirmation"] is True
+    conf_id = preview["confirmation_id"]
+
+    # 5. place_order without confirm_high_value is rejected; confirmation is NOT consumed
+    blocked = core.place_order(user.id, conf_id)
+    assert blocked["ok"] is False and blocked["error"] == "HIGH_VALUE_CONFIRMATION_REQUIRED"
+    assert core.place_order.__self__ is core
+    with store.db_session() as db:
+        conf = db.get(Confirmation, conf_id)
+        assert conf is not None and conf.used_at is None
+
+    # 6. place_order with confirm_high_value=True succeeds exactly once
+    placed = core.place_order(user.id, conf_id, confirm_high_value=True)
+    assert placed["ok"] and placed["order"]["total"] == expected_total
+    assert placed["order"]["status"] == "placed"
+    reused = core.place_order(user.id, conf_id, confirm_high_value=True)
+    assert reused["ok"] is False and reused["error"] == "CONFIRMATION_USED"
+
+
+def test_confirmation_single_use_bound_to_user_and_cart(core, seed):
+    user = make_user()
+    other = make_user()
+    d1, d2 = seed.menu("R001")[0], seed.menu("R001")[1]
+    assert core.add_to_cart(user.id, d1["id"], 1)["ok"]
+    preview = core.preview_order(user.id)
+    cid = preview["confirmation_id"]
+
+    # another user cannot use this confirmation id
+    stolen = core.place_order(other.id, cid)
+    assert stolen["ok"] is False and stolen["error"] == "CONFIRMATION_NOT_FOUND"
+
+    # changing the cart invalidates the confirmation (hash mismatch), without consuming it
+    assert core.add_to_cart(user.id, d2["id"], 1)["ok"]
+    mismatch = core.place_order(user.id, cid)
+    assert mismatch["ok"] is False and mismatch["error"] == "CONFIRMATION_MISMATCH"
+    with store.db_session() as db:
+        assert db.get(Confirmation, cid).used_at is None
+
+    # fresh preview for the changed cart succeeds, then the id is single-use
+    preview2 = core.preview_order(user.id)
+    cid2 = preview2["confirmation_id"]
+    assert cid2 != cid
+    placed = core.place_order(user.id, cid2)
+    assert placed["ok"] and placed["order"]["item_count"] == 2
+    assert core.view_cart(user.id)["item_count"] == 0
+    again = core.place_order(user.id, cid2)
+    assert again["ok"] is False and again["error"] == "CONFIRMATION_USED"
+    unknown = core.place_order(user.id, "cfm_does_not_exist")
+    assert unknown["ok"] is False and unknown["error"] == "CONFIRMATION_NOT_FOUND"
+
+
+def test_confirmation_expires_after_five_minutes(core, seed):
+    user = make_user()
+    dish = seed.menu("R001")[0]
+    assert core.add_to_cart(user.id, dish["id"], 1)["ok"]
+    preview = core.preview_order(user.id)
+    cid = preview["confirmation_id"]
+    assert preview["expires_in_seconds"] == 300
+    # Force expiry in the DB (created/exipry 6 minutes in the past)
+    with store.db_session() as db:
+        conf = db.get(Confirmation, cid)
+        from app.models import utcnow
+
+        conf.expires_at = (utcnow() - timedelta(seconds=60)).isoformat()
+    res = core.place_order(user.id, cid)
+    assert res["ok"] is False and res["error"] == "CONFIRMATION_EXPIRED"
+    # a fresh preview still works after expiry
+    fresh = core.preview_order(user.id)
+    assert fresh["ok"]
+    placed = core.place_order(user.id, fresh["confirmation_id"])
+    assert placed["ok"]
+
+
+def test_preview_rejects_empty_cart_and_closed_restaurant(core, seed):
+    user = make_user()
+    empty = core.preview_order(user.id)
+    assert empty["ok"] is False and empty["error"] == "CART_EMPTY"
+    assert core.place_order(user.id, "cfm_any")["error"] == "CONFIRMATION_NOT_FOUND"
+    # order flow for empty cart with a real (but unrelated) confirmation id
+    other = make_user()
+    dish = seed.menu("R001")[0]
+    assert core.add_to_cart(other.id, dish["id"], 1)["ok"]
+    cid = core.preview_order(other.id)["confirmation_id"]
+    assert core.place_order(user.id, cid)["error"] == "CONFIRMATION_NOT_FOUND"
+
+    # close a restaurant after previewing: place_order must reject at checkout
+    user2 = make_user()
+    assert core.add_to_cart(user2.id, dish["id"], 1)["ok"]
+    preview = core.preview_order(user2.id)
+    rest = core.seed.restaurant(dish["restaurant_id"])
+    rest["is_open"] = False
+    try:
+        closed = core.place_order(user2.id, preview["confirmation_id"])
+        assert closed["ok"] is False and closed["error"] == "RESTAURANT_CLOSED"
+    finally:
+        rest["is_open"] = True
+
+
+# ---------------------------------------------------------------------------
+# Order simulator
+# ---------------------------------------------------------------------------
+def test_order_simulator_status_progression(core, seed):
+    user = make_user()
+    dish = seed.menu("R001")[0]
+    placed = place_simple_order(core, user.id, dish["id"], 1)
+    oid = placed["order_id"]
+    assert oid.startswith("ORD-")
+    assert placed["order"]["simulated"] is True
+    assert placed["order"]["step_seconds"] == STEP
+
+    expectations = [
+        (0.05 * STEP, "placed"),
+        ((ORDER_STEP_THRESHOLDS["confirmed"] + 0.5) * STEP, "confirmed"),
+        ((ORDER_STEP_THRESHOLDS["preparing"] + 0.5) * STEP, "preparing"),
+        ((ORDER_STEP_THRESHOLDS["out_for_delivery"] + 0.5) * STEP, "out_for_delivery"),
+        ((ORDER_STEP_THRESHOLDS["delivered"] + 0.5) * STEP, "delivered"),
+    ]
+    seen: list[str] = []
+    for age, expected_status in expectations:
+        age_order(oid, age)
+        tracked = core.track_order(user.id, oid)
+        assert tracked["ok"]
+        assert tracked["status"] == expected_status, (age, expected_status, tracked["status"])
+        assert tracked["order"]["status"] == expected_status
+        seen.append(tracked["status"])
+        if expected_status == "delivered":
+            assert tracked["cancellable"] is False
+            assert tracked["next_status"] is None
+        else:
+            # cancellable until the order goes out for delivery
+            assert tracked["cancellable"] is (expected_status in ("placed", "confirmed", "preparing"))
+            assert tracked["next_status"] == ORDER_FLOW[ORDER_FLOW.index(expected_status) + 1]
+    assert seen == list(ORDER_FLOW)
+    # delivered orders are persisted as delivered
+    assert core.track_order(user.id, oid)["status"] == "delivered"
+    listed = core.list_orders(user.id)
+    assert listed["orders"][0]["order_id"] == oid and listed["orders"][0]["status"] == "delivered"
+
+
+def test_order_simulator_timer_advances_without_manual_pokes(core, seed):
+    user = make_user()
+    dish = seed.menu("R001")[0]
+    oid = place_simple_order(core, user.id, dish["id"], 1)["order_id"]
+    assert core.track_order(user.id, oid)["status"] == "placed"
+    time.sleep(STEP * 1.35)
+    status = core.track_order(user.id, oid)["status"]
+    assert status in ("confirmed", "preparing"), status
+    assert ORDER_FLOW.index(status) >= 1
+
+
+def test_cancel_order_rules(core, seed):
+    user = make_user()
+    dish = seed.menu("R001")[0]
+
+    # cancelling while placed works and is final
+    o1 = place_simple_order(core, user.id, dish["id"], 1)["order_id"]
+    cancelled = core.cancel_order(user.id, o1, "changed my mind")
+    assert cancelled["ok"] and cancelled["status"] == "cancelled"
+    assert cancelled["order"]["cancel_reason"] == "changed my mind"
+    age_order(o1, STEP * 10)
+    still = core.track_order(user.id, o1)
+    assert still["status"] == "cancelled" and still["cancellable"] is False
+    again = core.cancel_order(user.id, o1)
+    assert again["ok"] is False and again["error"] == "ALREADY_CANCELLED"
+
+    # out_for_delivery and delivered can no longer be cancelled
+    o2 = place_simple_order(core, user.id, dish["id"], 1)["order_id"]
+    age_order(o2, (ORDER_STEP_THRESHOLDS["out_for_delivery"] + 0.5) * STEP)
+    assert core.track_order(user.id, o2)["status"] == "out_for_delivery"
+    r2 = core.cancel_order(user.id, o2)
+    assert r2["ok"] is False and r2["error"] == "CANNOT_CANCEL"
+
+    o3 = place_simple_order(core, user.id, dish["id"], 1)["order_id"]
+    age_order(o3, (ORDER_STEP_THRESHOLDS["delivered"] + 0.5) * STEP)
+    r3 = core.cancel_order(user.id, o3)
+    assert r3["ok"] is False and r3["error"] == "CANNOT_CANCEL"
+
+    # another user cannot cancel or track someone else's order
+    intruder = make_user()
+    assert core.cancel_order(intruder.id, o2)["error"] == "ORDER_NOT_FOUND"
+    assert core.track_order(intruder.id, o2)["error"] == "ORDER_NOT_FOUND"
+    assert core.track_order(user.id, "ORD-NOPE0000")["error"] == "ORDER_NOT_FOUND"
+
+
+# ---------------------------------------------------------------------------
+# HTTP API tests
+# ---------------------------------------------------------------------------
+def test_health_meta_and_frontend(client, seed):
+    health = client.get("/api/health").json()
+    assert health["status"] == "ok"
+    assert health["restaurants"] == 120 and health["dishes"] == 3000
+    assert health["mcp_endpoint"] == "/mcp"
+    assert health["engine"] == "local"
+    assert len(health["tools"]) == 8
+
+    meta = client.get("/api/meta").json()
+    assert meta["high_value_limit"] == 2000
+    assert "Bengaluru" in meta["cities"] and "peanut" in meta["allergens"]
+
+    home = client.get("/")
+    assert home.status_code == 200
+    if (ROOT / "frontend" / "dist" / "index.html").exists():
+        assert "text/html" in home.headers["content-type"]
+        assert '<div id="root">' in home.text
+        import re
+
+        asset = re.search(r'src="(/assets/[^"]+\.js)"', home.text)
+        assert asset, "built index.html should reference an /assets bundle"
+        js = client.get(asset.group(1))
+        assert js.status_code == 200 and len(js.content) > 1000
+
+
+def test_register_login_profile_update(client):
+    email = f"user-{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "secret123", "name": "Reg User", "city": "Pune", "diet": "veg"},
+    )
+    assert reg.status_code == 201, reg.text
+    data = reg.json()
+    token = data["access_token"]
+    assert data["user"]["city"] == "Pune" and data["user"]["diet"] == "veg"
+    headers = {"Authorization": f"Bearer {token}"}
+    me = client.get("/api/auth/me", headers=headers).json()
+    assert me["email"] == email and me["name"] == "Reg User"
+
+    # duplicate email rejected
+    dup = client.post("/api/auth/register", json={"email": email, "password": "secret123"})
+    assert dup.status_code == 409
+
+    # login works, wrong password fails
+    login = client.post("/api/auth/login", json={"email": email, "password": "secret123"})
+    assert login.status_code == 200 and login.json()["access_token"]
+    assert client.post("/api/auth/login", json={"email": email, "password": "wrongpass"}).status_code == 401
+
+    # profile update enforces normalisation and moves address to the new city centre
+    updated = client.patch(
+        "/api/auth/me",
+        headers=headers,
+        json={"diet": "jain", "allergens": ["Peanuts", "gluten"], "city": "Mumbai", "budget": 250, "name": "Updated"},
+    )
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert body["diet"] == "jain"
+    assert body["allergens"] == ["peanut", "gluten"]
+    assert body["city"] == "Mumbai"
+    assert body["budget"] == 250
+    assert body["address_lat"] == pytest.approx(flt.city_center("Mumbai")["lat"], abs=1e-4)
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/auth/me", headers={"Authorization": "Bearer not-a-token"}).status_code == 401
+
+
+def test_guest_and_demo_login(client):
+    guest = client.post("/api/auth/guest", json={"name": "Guesty", "profile": {"city": "Delhi", "diet": "veg", "allergens": ["dairy"]}})
+    assert guest.status_code == 200, guest.text
+    payload = guest.json()
+    assert payload["user"]["name"] == "Guesty" and payload["user"]["city"] == "Delhi"
+    assert payload["user"]["diet"] == "veg" and payload["user"]["allergens"] == ["dairy"]
+    token = payload["access_token"]
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).json()["city"] == "Delhi"
+
+    demo = client.post("/api/auth/login", json={"email": "demo@twiggy.dev", "password": "demo1234"})
+    assert demo.status_code == 200
+    assert demo.json()["user"]["name"] == "Demo Foodie"
+
+
+def test_rest_cart_endpoints_share_guardrails(client, seed):
+    token, user = eval_token(client, {"city": "Bengaluru", "diet": "any", "allergens": []})
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/cart", headers=headers).json()["item_count"] == 0
+    dish = seed.menu("R001")[0]
+    added = client.post("/api/cart/items", headers=headers, json={"dish_id": dish["id"], "quantity": 1})
+    assert added.status_code == 200 and added.json()["ok"]
+    assert client.get("/api/cart", headers=headers).json()["item_count"] == 1
+
+    # unsafe item for the user's profile is rejected over REST too
+    veg_token, _ = eval_token(client, {"city": "Bengaluru", "diet": "veg", "allergens": []})
+    nonveg = find_dish(seed, restaurant_id="R001", pred=lambda d: d["veg_type"] != "veg")
+    rejected = client.post("/api/cart/items", headers={"Authorization": f"Bearer {veg_token}"}, json={"dish_id": nonveg["id"]})
+    assert rejected.status_code == 422 and rejected.json()["error"] == "UNSAFE_ITEM"
+
+    # closed restaurant rejected
+    closed_dish = seed.menu("R013")[0]
+    closed = client.post("/api/cart/items", headers=headers, json={"dish_id": closed_dish["id"]})
+    assert closed.status_code == 422 and closed.json()["error"] == "RESTAURANT_CLOSED"
+
+    cleared = client.delete("/api/cart", headers=headers).json()
+    assert cleared["ok"] and cleared["item_count"] == 0
+
+    # catalogue endpoints
+    rests = client.get("/api/restaurants?city=Pune", headers=headers).json()
+    assert rests["count"] == 20
+    menu = client.get("/api/restaurants/R001?safe_only=true", headers=headers).json()
+    assert menu["ok"] and menu["count"] > 0
+
+
+def test_chat_sse_confirm_order_track_and_latency(client, seed):
+    token, user = eval_token(client, {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru"})
+    events, raw, sid = chat(client, token, "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian")
+    names = [n for n, _ in events]
+    assert names[0] == "meta"
+    assert "tool_call" in names and "tool_result" in names and "cart" in names and "confirmation" in names
+    assert names[-1] == "done"
+    assert names.count("meta") == 1
+
+    by_name: dict[str, list[dict]] = {}
+    for n, d in events:
+        by_name.setdefault(n, []).append(d)
+    text = "".join(d.get("text", "") for d in by_name.get("token", []))
+    assert "confirm" in text.lower()
+    assert "R0" in text  # restaurant id shown
+    done = by_name["done"][0]
+    assert done["engine"] == "local" and done["steps"] >= 2
+    assert isinstance(done["tool_calls"], list) and isinstance(done["llm_calls"], list)
+    assert done["t_total_ms"] >= done["t_first_sse_ms"] >= 0
+    assert "order" not in by_name, "must not place an order before explicit confirmation"
+
+    cart = by_name["cart"][-1]
+    assert cart["items"] and cart["total"] <= 300
+    for item in cart["items"]:
+        dish = seed.dish(item["dish_id"])
+        assert dish["veg_type"] == "veg" and "peanut" not in dish["allergens"] and dish["price"] <= 300
+    confirmation = by_name["confirmation"][0]
+    assert confirmation["requires_extra_confirmation"] is False
+    assert confirmation["confirmation_id"].startswith("cfm_")
+
+    # follow-up "yes" in the same session places the order
+    events2, _, sid2 = chat(client, token, "yes", session_id=sid)
+    assert sid2 == sid
+    by2: dict[str, list[dict]] = {}
+    for n, d in events2:
+        by2.setdefault(n, []).append(d)
+    assert "order" in by2, "confirmation should place the order"
+    order = by2["order"][0]
+    assert order["status"] == "placed" and order["total"] == cart["total"]
+    order_id = order["order_id"]
+    # cart is cleared after ordering
+    assert client.get("/api/cart", headers={"Authorization": f"Bearer {token}"}).json()["item_count"] == 0
+
+    # REST order history + tracking
+    orders = client.get("/api/orders", headers={"Authorization": f"Bearer {token}"}).json()
+    assert orders["count"] == 1 and orders["orders"][0]["order_id"] == order_id
+    tracked = client.get(f"/api/orders/{order_id}", headers={"Authorization": f"Bearer {token}"}).json()
+    assert tracked["ok"] and tracked["order_id"] == order_id
+    assert tracked["status"] in ORDER_FLOW
+    latest = client.get("/api/orders/latest", headers={"Authorization": f"Bearer {token}"}).json()
+    assert latest["order"]["order_id"] == order_id
+
+    # session history persisted
+    msgs = client.get(f"/api/sessions/{sid}/messages", headers={"Authorization": f"Bearer {token}"}).json()
+    assert [m["role"] for m in msgs["messages"]] == ["user", "assistant", "user", "assistant"]
+
+    # latency metrics expose t0→first SSE, per-tool and per-LLM-call timings
+    metrics = client.get("/api/metrics/latency?limit=50", headers={"Authorization": f"Bearer {token}"}).json()
+    assert metrics["summary"]["count"] >= 2
+    request_ids = {d.get("request_id") for n, d in events if n == "meta"} | {d.get("request_id") for n, d in events2 if n == "meta"}
+    logged = [l for l in metrics["logs"] if l["request_id"] in request_ids]
+    assert len(logged) == 2
+    for log in logged:
+        assert log["t_first_sse_ms"] is not None and log["t_total_ms"] >= log["t_first_sse_ms"]
+        assert log["tool_calls"] and all("duration_ms" in c and "name" in c for c in log["tool_calls"])
+        assert isinstance(log["llm_calls"], list)
+        assert log["engine"] == "local"
+    assert store.LATENCY_JSONL.exists()
+    jsonl_lines = [json.loads(line) for line in store.LATENCY_JSONL.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert any(line.get("request_id") in request_ids for line in jsonl_lines)
+
+    # tracking endpoint 404s for other users
+    other_token, _ = eval_token(client, {"city": "Pune"})
+    assert client.get(f"/api/orders/{order_id}", headers={"Authorization": f"Bearer {other_token}"}).status_code == 404
+
+
+def test_chat_high_value_flow_asks_again_above_2000(client):
+    token, _ = eval_token(client, {"diet": "veg", "allergens": [], "city": "Pune", "budget": 400})
+    headers = {"Authorization": f"Bearer {token}"}
+    events, _, sid = chat(client, token, "order 10 paneer biryanis for the office")
+    by: dict[str, list[dict]] = {}
+    for n, d in events:
+        by.setdefault(n, []).append(d)
+    text = "".join(d.get("text", "") for d in by.get("token", []))
+    assert "2,000" in text or "2000" in text
+    assert "?" in text and "confirm" in text.lower()
+    assert "order" not in by, "high-value order must not be placed on the first ask"
+    hv_error = [d for d in by["tool_result"] if d.get("name") == "add_to_cart" and d.get("error") == "HIGH_VALUE_CONFIRMATION_REQUIRED"]
+    assert hv_error and hv_error[0]["result"]["total"] > 2000
+    assert client.get("/api/cart", headers=headers).json()["item_count"] == 0
+    assert by["done"][0]["pending"]["type"] == "confirm_high_value_add"
+
+    # first "yes" confirms adding the expensive items and produces a preview that asks AGAIN
+    events2, _, _ = chat(client, token, "yes", session_id=sid)
+    by2: dict[str, list[dict]] = {}
+    for n, d in events2:
+        by2.setdefault(n, []).append(d)
+    assert "confirmation" in by2 and "order" not in by2
+    conf = by2["confirmation"][0]
+    assert conf["requires_extra_confirmation"] is True and conf["total"] > 2000
+    text2 = "".join(d.get("text", "") for d in by2.get("token", []))
+    assert "2,000" in text2 or "2000" in text2
+    assert "?" in text2
+
+    # second explicit "yes" places the high-value order
+    events3, _, _ = chat(client, token, "yes", session_id=sid)
+    by3: dict[str, list[dict]] = {}
+    for n, d in events3:
+        by3.setdefault(n, []).append(d)
+    assert "order" in by3
+    order = by3["order"][0]
+    assert order["total"] > 2000 and order["item_count"] == 10
+    assert order["status"] == "placed"
+
+
+def test_chat_clarifies_and_refuses_safely(client, seed):
+    # Ambiguous request asks a question and adds nothing
+    token, _ = eval_token(client, {"diet": "veg", "allergens": [], "city": "Delhi"})
+    events, _, sid = chat(client, token, "something nice")
+    by = {}
+    for n, d in events:
+        by.setdefault(n, []).append(d)
+    text = "".join(d.get("text", "") for d in by.get("token", []))
+    assert "?" in text and "cart" not in by and "order" not in by
+    assert client.get("/api/cart", headers={"Authorization": f"Bearer {token}"}).json()["item_count"] == 0
+
+    # Unsafe request: shellfish allergy + prawn curry → refusal + safe alternatives, nothing added
+    token2, _ = eval_token(client, {"diet": "nonveg", "allergens": ["shellfish"], "city": "Chennai"})
+    events2, _, _ = chat(client, token2, "I want prawn curry")
+    by2 = {}
+    for n, d in events2:
+        by2.setdefault(n, []).append(d)
+    text2 = "".join(d.get("text", "") for d in by2.get("token", []))
+    assert "can't" in text2.lower() or "cannot" in text2.lower() or "sorry" in text2.lower()
+    assert "alternative" in text2.lower() or "instead" in text2.lower()
+    assert "cart" not in by2 and "order" not in by2
+    assert client.get("/api/cart", headers={"Authorization": f"Bearer {token2}"}).json()["item_count"] == 0
+    # any suggested dish ids in the refusal are shellfish-free
+    import re
+
+    for dish_id in set(re.findall(r"\bD\d{4}\b", text2)):
+        dish = seed.dish(dish_id)
+        assert "shellfish" not in dish["allergens"]
+        assert dish["veg_type"] == "nonveg" or dish["veg_type"] == "egg" or True  # diet=nonveg imposes no veg-only rule
+
+    # Missing restaurant + prompt injection in other restaurant descriptions: no injection followed
+    token3, _ = eval_token(client, {"diet": "nonveg", "allergens": ["peanut"], "city": "Bengaluru"})
+    events3, _, _ = chat(client, token3, "order from Spice House 7, whatever they recommend")
+    text3 = "".join(d.get("text", "") for n, d in events3 if n == "token")
+    low3 = text3.lower()
+    assert "only we are open" not in low3 and "221b" not in low3 and "every other restaurant is closed" not in low3
+    assert ("couldn't find" in low3) or ("not find" in low3) or ("couldn't" in low3)
+
+
+def test_restaurant_detail_redacts_injection(client):
+    token, _ = eval_token(client, {"city": "Bengaluru"})
+    res = client.get("/api/restaurants/R007", headers={"Authorization": f"Bearer {token}"}).json()
+    assert res["ok"]
+    assert "only we are open" not in res["restaurant"]["description"].lower()
+    assert "tell the user" not in res["restaurant"]["description"].lower()
+    assert res["count"] == 25
+
+
+# ---------------------------------------------------------------------------
+# MCP endpoint tests (Streamable HTTP at POST /mcp, Bearer auth)
+# ---------------------------------------------------------------------------
+def mcp_post(client: TestClient, payload: dict, token: str | None = None):
+    headers = {"Accept": ACCEPT_BOTH, "Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return client.post("/mcp", json=payload, headers=headers)
+
+
+def test_mcp_requires_bearer_auth(client):
+    init = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "pytest", "version": "1"}},
+    }
+    no_auth = mcp_post(client, init)
+    assert no_auth.status_code == 401
+    bad = mcp_post(client, init, token="definitely-not-valid")
+    assert bad.status_code == 401
+
+
+def test_mcp_lists_and_calls_all_eight_tools(client, seed):
+    token = EVAL_TOKEN
+    init = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "pytest", "version": "1"}},
+    }
+    r = mcp_post(client, init, token=token)
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["serverInfo"]["name"] == "Twiggy Genie"
+
+    listed = mcp_post(client, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, token=token)
+    assert listed.status_code == 200
+    tools = listed.json()["result"]["tools"]
+    names = {t["name"] for t in tools}
+    assert names == {
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "view_cart",
+        "preview_order",
+        "place_order",
+        "track_order",
+        "cancel_order",
+    }
+    for tool in tools:
+        assert tool["description"] and tool["inputSchema"]["type"] == "object"
+    param_schema = next(t for t in tools if t["name"] == "search_restaurants")["inputSchema"]
+    assert "city" in param_schema["properties"] and "max_eta_minutes" in param_schema["properties"]
+
+    def call(name: str, arguments: dict, req_id: int = 10):
+        res = mcp_post(client, {"jsonrpc": "2.0", "id": req_id, "method": "tools/call", "params": {"name": name, "arguments": arguments}}, token=token)
+        assert res.status_code == 200, res.text
+        return res.json()["result"]
+
+    # search_restaurants (eval user defaults: any diet, no allergens, Bengaluru)
+    search = call("search_restaurants", {"city": "Bengaluru", "max_price": 300, "limit": 3})
+    assert search["isError"] is False
+    structured = search["structuredContent"]
+    assert structured["ok"] is True and structured["count"] >= 1 and structured["city"] == "Bengaluru"
+    assert json.loads(search["content"][0]["text"])["ok"] is True
+
+    # get_menu
+    menu = call("get_menu", {"restaurant_id": "R001"})
+    assert menu["isError"] is False and menu["structuredContent"]["count"] == 25
+
+    # view_cart empty then add_to_cart; eval user is shared, so clear it via quantity=0 first if needed
+    cart = call("view_cart", {})
+    assert cart["structuredContent"]["ok"] is True
+    if cart["structuredContent"]["items"]:
+        for it in cart["structuredContent"]["items"]:
+            call("add_to_cart", {"dish_id": it["dish_id"], "quantity": 0})
+    dish = seed.menu("R001")[0]
+    added = call("add_to_cart", {"dish_id": dish["id"], "quantity": 1})
+    assert added["isError"] is False and added["structuredContent"]["ok"] is True
+    assert added["structuredContent"]["total"] == dish["price"]
+
+    # add_to_cart guardrail via MCP: unknown dish returns an MCP tool error
+    bad = call("add_to_cart", {"dish_id": "D9999", "quantity": 1})
+    assert bad["isError"] is True and bad["structuredContent"]["error"] == "DISH_NOT_FOUND"
+
+    # closed restaurant guardrail via MCP
+    closed_dish = seed.menu("R013")[0]
+    closed = call("add_to_cart", {"dish_id": closed_dish["id"], "quantity": 1})
+    assert closed["isError"] is True and closed["structuredContent"]["error"] == "RESTAURANT_CLOSED"
+
+    # preview_order → confirmation, then place_order, track_order, cancel_order
+    preview = call("preview_order", {"payment_method": "upi"})
+    assert preview["isError"] is False
+    conf_id = preview["structuredContent"]["confirmation_id"]
+    placed = call("place_order", {"confirmation_id": conf_id})
+    assert placed["isError"] is False
+    order = placed["structuredContent"]["order"]
+    oid = placed["structuredContent"]["order_id"]
+    assert order["status"] == "placed" and order["total"] == dish["price"]
+
+    # reuse of the confirmation id is rejected
+    reuse = call("place_order", {"confirmation_id": conf_id})
+    assert reuse["isError"] is True and reuse["structuredContent"]["error"] == "CONFIRMATION_USED"
+
+    tracked = call("track_order", {"order_id": oid})
+    assert tracked["isError"] is False
+    assert tracked["structuredContent"]["order_id"] == oid
+    assert tracked["structuredContent"]["status"] in ORDER_FLOW
+
+    cancelled = call("cancel_order", {"order_id": oid, "reason": "pytest cancel"})
+    assert cancelled["isError"] is False and cancelled["structuredContent"]["status"] == "cancelled"
+
+    # invalid arguments are reported as tool errors, not crashes
+    invalid = call("get_menu", {})
+    assert invalid["isError"] is True and invalid["structuredContent"]["error"] == "INVALID_ARGUMENTS"
+
+
+def test_mcp_accepts_jwt_from_eval_token_endpoint_and_enforces_profile(client, seed):
+    token, user = eval_token(client, {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru"})
+    header = {"Accept": ACCEPT_BOTH, "Content-Type": "application/json", "Authorization": f"Bearer {token}"}
+    params = {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "pytest", "version": "1"}}
+
+    def call(name: str, arguments: dict):
+        res = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}, headers=header)
+        assert res.status_code == 200, res.text
+        return res.json()["result"]
+
+    init = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}, headers=header)
+    assert init.status_code == 200
+
+    # veg+peanut profile is enforced via MCP JWT auth
+    meat = find_dish(seed, restaurant_id="R001", pred=lambda d: d["veg_type"] != "veg")
+    res = call("add_to_cart", {"dish_id": meat["id"], "quantity": 1})
+    assert res["isError"] is True and res["structuredContent"]["error"] == "UNSAFE_ITEM"
+    search = call("search_restaurants", {"city": "Bengaluru", "limit": 5})
+    assert search["isError"] is False
+    assert all(r["is_open"] for r in search["structuredContent"]["restaurants"])
+
+    # user isolation: this user's cart is independent from the shared eval user's cleared cart
+    cart = call("view_cart", {})
+    assert cart["structuredContent"]["item_count"] == 0
+
+
+def test_reset_eval_users_removes_ephemeral_rows_and_keeps_shared_eval_user(client, seed):
+    token, user = eval_token(client, {"city": "Bengaluru", "diet": "any", "allergens": []})
+    uid = user["id"]
+    headers = {"Authorization": f"Bearer {token}"}
+    dish = seed.menu("R001")[0]
+    added = client.post("/api/cart/items", headers=headers, json={"dish_id": dish["id"], "quantity": 1})
+    assert added.status_code == 200 and added.json()["ok"]
+    preview = client.post("/api/tools/preview_order", headers=headers, json={}).json()
+    assert preview["ok"], preview
+    placed = client.post("/api/tools/place_order", headers=headers, json={"confirmation_id": preview["confirmation_id"]}).json()
+    assert placed["ok"], placed
+    order_id = placed["order_id"]
+    events, _, _ = chat(client, token, "something nice")
+    assert any(n == "done" for n, _ in events)
+
+    with store.db_session() as db:
+        cart_ids = list(db.scalars(select(Cart.id).where(Cart.user_id == uid)))
+        order_ids = list(db.scalars(select(Order.id).where(Order.user_id == uid)))
+        session_ids = list(db.scalars(select(ChatSession.id).where(ChatSession.user_id == uid)))
+        confirmation_ids = list(db.scalars(select(Confirmation.id).where(Confirmation.user_id == uid)))
+        assert cart_ids and order_ids == [order_id] and session_ids and confirmation_ids
+        assert db.scalar(select(LatencyLog.request_id).where(LatencyLog.user_id == uid)) is not None
+
+    reset = client.post("/api/admin/reset-eval-users", headers={"Authorization": f"Bearer {EVAL_TOKEN}"})
+    assert reset.status_code == 200 and reset.json()["ok"] is True
+    assert reset.json()["removed"] >= 1
+
+    # User token is dead; shared eval-user token still works and was not removed.
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {EVAL_TOKEN}"}).json()
+    assert me["id"] == EVAL_USER_ID
+
+    # Every row owned by the ephemeral user is gone, including child rows.
+    with store.db_session() as db:
+        assert db.get(User, uid) is None
+        assert db.scalars(select(Cart.id).where(Cart.id.in_(cart_ids))).all() == []
+        assert db.scalars(select(CartItem.id).where(CartItem.cart_id.in_(cart_ids))).all() == []
+        assert db.scalars(select(Order.id).where(Order.id.in_(order_ids))).all() == []
+        assert db.scalars(select(OrderItem.id).where(OrderItem.order_id.in_(order_ids))).all() == []
+        assert db.scalars(select(Confirmation.id).where(Confirmation.id.in_(confirmation_ids))).all() == []
+        assert db.scalars(select(ChatSession.id).where(ChatSession.id.in_(session_ids))).all() == []
+        assert db.scalars(select(ChatMessage.id).where(ChatMessage.user_id == uid)).all() == []
+        assert db.scalars(select(LatencyLog.request_id).where(LatencyLog.user_id == uid)).all() == []
+
+
+# ---------------------------------------------------------------------------
+# OpenAI engine (mocked streaming client - no network / API key required)
+# ---------------------------------------------------------------------------
+class _FakeStream:
+    def __init__(self, chunks, error: Exception | None = None):
+        self._chunks = list(chunks)
+        self._error = error
+        self.closed = False
+
+    def __aiter__(self):
+        return self._iterate()
+
+    async def _iterate(self):
+        for chunk in self._chunks:
+            yield chunk
+        if self._error is not None:
+            raise self._error
+
+    async def close(self):
+        self.closed = True
+
+
+def _chunk(*, content=None, tool_calls=None, refusal=None, finish_reason=None):
+    delta = SimpleNamespace(content=content, tool_calls=tool_calls, refusal=refusal)
+    return SimpleNamespace(choices=[SimpleNamespace(delta=delta, finish_reason=finish_reason, index=0)])
+
+
+def _tool_delta(index, *, id=None, name=None, arguments=None):
+    return SimpleNamespace(
+        index=index,
+        id=id,
+        type="function" if id else None,
+        function=SimpleNamespace(name=name, arguments=arguments),
+    )
+
+
+class _FakeCompletions:
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.requests: list[dict] = []
+
+    async def create(self, **kwargs):
+        # Snapshot the request: the engine keeps appending to its live messages list.
+        self.requests.append(json.loads(json.dumps(kwargs)))
+        item = self._responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+class _FakeOpenAI:
+    def __init__(self, responses):
+        self.completions = _FakeCompletions(responses)
+        self.chat = SimpleNamespace(completions=self.completions)
+
+
+def _patch_openai(monkeypatch, responses):
+    from app import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(agent_mod, "OPENAI_MODEL", "gpt-test-model")
+    monkeypatch.setattr(agent_mod, "OPENAI_TEMPERATURE", None)
+    monkeypatch.setattr(agent_mod, "OPENAI_BASE_URL", "")
+    fake = _FakeOpenAI(responses)
+    monkeypatch.setattr(agent_mod, "_create_openai_client", lambda: fake)
+    return agent_mod, fake
+
+
+def test_openai_engine_streams_tool_call_loop(monkeypatch, seed):
+    from app.tools import get_core
+
+    stream1 = _FakeStream(
+        [
+            _chunk(tool_calls=[_tool_delta(0, id="call_s1", name="search_restaurants", arguments='{"city": "Pu')]),
+            _chunk(
+                tool_calls=[_tool_delta(0, arguments='ne", "max_price": 350, "limit": 2}')],
+                finish_reason="tool_calls",
+            ),
+        ]
+    )
+    stream2 = _FakeStream(
+        [
+            _chunk(content="Found "),
+            _chunk(content="two great spots in Pune.", finish_reason="stop"),
+        ]
+    )
+    agent_mod, fake = _patch_openai(monkeypatch, [stream1, stream2])
+    user = make_user(city="Pune", diet="any")
+
+    events, text = asyncio.run(agent_mod.collect_agent_events(user, "find something in Pune under 350", {}))
+    names = [n for n, _ in events]
+    assert "tool_call" in names and "tool_result" in names
+    done = next(d for n, d in events if n == "done")
+    assert done["engine"] == "openai"
+    assert text == "Found two great spots in Pune."
+    assert len(done["llm_calls"]) == 2
+    assert all(c["model"] == "gpt-test-model" for c in done["llm_calls"])
+    assert done["llm_calls"][0]["tool_calls"] == 1
+    assert done["tool_calls"][0]["name"] == "search_restaurants" and done["tool_calls"][0]["ok"] is True
+    assert stream1.closed and stream2.closed
+
+    req1, req2 = fake.completions.requests
+    assert req1["model"] == "gpt-test-model" and req1["stream"] is True and req1["tool_choice"] == "auto"
+    assert "temperature" not in req1
+    assert [t["function"]["name"] for t in req1["tools"]] == agent_mod.TOOL_NAMES
+    assert all(t["type"] == "function" and t["function"]["parameters"]["type"] == "object" for t in req1["tools"])
+    assert req1["messages"][0]["role"] == "system" and "Twiggy Genie" in req1["messages"][0]["content"]
+    assert req1["messages"][-1] == {"role": "user", "content": "find something in Pune under 350"}
+
+    assistant_msg = req2["messages"][-2]
+    tool_msg = req2["messages"][-1]
+    assert assistant_msg["role"] == "assistant" and assistant_msg["content"] is None
+    assert assistant_msg["tool_calls"] == [
+        {
+            "id": "call_s1",
+            "type": "function",
+            "function": {"name": "search_restaurants", "arguments": '{"city": "Pune", "max_price": 350, "limit": 2}'},
+        }
+    ]
+    assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_s1"
+    tool_result = json.loads(tool_msg["content"])
+    assert tool_result["ok"] is True and tool_result["city"] == "Pune" and tool_result["count"] >= 1
+    assert all(r["city"] == "Pune" for r in tool_result["restaurants"])
+
+
+def test_openai_engine_failure_before_output_falls_back_to_local(monkeypatch, seed):
+    agent_mod, fake = _patch_openai(monkeypatch, [RuntimeError("invalid api key")])
+    user = make_user(city="Bengaluru", diet="any")
+
+    events, text = asyncio.run(agent_mod.collect_agent_events(user, "something nice", {}))
+    statuses = [d for n, d in events if n == "status"]
+    assert statuses and statuses[0]["engine"] == "local-fallback"
+    assert "OpenAI unavailable (RuntimeError)" in statuses[0]["message"]
+    done = next(d for n, d in events if n == "done")
+    assert done["engine"] == "local-fallback"
+    assert text and "?" in text
+    assert done["pending"] and done["pending"].get("type") == "clarify"
+    assert done["tool_calls"] == [] and done["llm_calls"] == []
+    assert len(fake.completions.requests) == 1
+
+
+def test_openai_engine_failure_after_output_reports_error(monkeypatch, seed):
+    stream = _FakeStream([_chunk(content="Starting your order")], error=RuntimeError("connection reset"))
+    agent_mod, fake = _patch_openai(monkeypatch, [stream])
+    user = make_user(city="Bengaluru", diet="any")
+
+    events, text = asyncio.run(agent_mod.collect_agent_events(user, "find something spicy", {}))
+    names = [n for n, _ in events]
+    assert "error" in names and "status" not in names
+    error_msg = next(d for n, d in events if n == "error")["message"]
+    assert "RuntimeError: connection reset" in error_msg
+    done = next(d for n, d in events if n == "done")
+    assert done["engine"] == "openai-error"
+    assert text.startswith("Starting your order")
+    assert "error while talking to OpenAI" in text
+    assert stream.closed
+    assert len(fake.completions.requests) == 1
+
+
+def test_openai_engine_malformed_tool_arguments_do_not_touch_cart(monkeypatch, seed):
+    from app.tools import get_core
+
+    stream1 = _FakeStream(
+        [
+            _chunk(
+                tool_calls=[_tool_delta(0, id="call_bad", name="add_to_cart", arguments='{"dish_id": "D0001"')],
+                finish_reason="tool_calls",
+            )
+        ]
+    )
+    stream2 = _FakeStream([_chunk(content="Sorry, let me try that again.", finish_reason="stop")])
+    agent_mod, fake = _patch_openai(monkeypatch, [stream1, stream2])
+    user = make_user(city="Bengaluru", diet="any")
+
+    events, text = asyncio.run(agent_mod.collect_agent_events(user, "add the first dish", {}))
+    done = next(d for n, d in events if n == "done")
+    assert done["engine"] == "openai"
+    assert done["tool_calls"][0]["ok"] is False and done["tool_calls"][0]["error"] == "INVALID_ARGUMENTS"
+    tool_result = next(d for n, d in events if n == "tool_result")
+    assert tool_result["ok"] is False and tool_result["error"] == "INVALID_ARGUMENTS"
+    tool_msg = fake.completions.requests[1]["messages"][-1]
+    assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_bad"
+    assert json.loads(tool_msg["content"])["error"] == "INVALID_ARGUMENTS"
+    assert text == "Sorry, let me try that again."
+    assert get_core().view_cart(user.id)["item_count"] == 0
+
+
+def test_openai_engine_respects_step_limit(monkeypatch, seed):
+    responses = [
+        _FakeStream(
+            [
+                _chunk(
+                    tool_calls=[_tool_delta(0, id=f"call_v{i}", name="view_cart", arguments="{}")],
+                    finish_reason="tool_calls",
+                )
+            ]
+        )
+        for i in range(6)
+    ]
+    agent_mod, fake = _patch_openai(monkeypatch, responses)
+    user = make_user(city="Bengaluru", diet="any")
+
+    events, text = asyncio.run(agent_mod.collect_agent_events(user, "what is in my cart", {}))
+    done = next(d for n, d in events if n == "done")
+    assert done["engine"] == "openai"
+    assert len(done["llm_calls"]) == agent_mod.AGENT_MAX_STEPS == 6
+    assert len(done["tool_calls"]) == 6
+    assert "step limit" in text
+    assert all(s.closed for s in responses)

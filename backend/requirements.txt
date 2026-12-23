@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+fastmcp
+pydantic
+openai
+httpx
+python-jose
+passlib[bcrypt]
+sqlalchemy
+structlog
+pytest

@@ -1,0 +1,18 @@
+# Local secrets
+.env
+backend/.env
+
+# Runtime data
+backend/twiggy.db
+backend/twiggy.db-wal
+backend/twiggy.db-shm
+logs/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node
+frontend/node_modules/
