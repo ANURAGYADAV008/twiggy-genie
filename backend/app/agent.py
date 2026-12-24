@@ -328,7 +328,8 @@ class LocalPlanner:
         allergens = validate_allergens(self.profile_allergens + list(req_allergens or []))
         return diet, allergens
 
-    def _is_affirmative(self, low: str) -> bool:
+    @staticmethod
+    def _is_affirmative(low: str) -> bool:
         if re.search(r"\b(no|nope|don'?t|do\s+not|stop|cancel|wait|change|not\s+now)\b", low):
             return False
         return bool(
@@ -338,7 +339,8 @@ class LocalPlanner:
             )
         )
 
-    def _is_negative(self, low: str) -> bool:
+    @staticmethod
+    def _is_negative(low: str) -> bool:
         return bool(re.match(r"^(?:no|nope|nah|don'?t|do\s+not|cancel|stop|not\s+now)\b", low.strip(" .!,")))
 
     def _is_dessert_word(self, low: str) -> bool:
@@ -1464,6 +1466,40 @@ async def run_agent(
                 "pending": state.get("pending"),
             },
         )
+
+    low = message.lower().strip()
+    pending = state.get("pending") if isinstance(state.get("pending"), dict) else None
+    if pending and pending.get("type") == "confirm_order":
+        if LocalPlanner._is_affirmative(low):
+            async for ev in consume_local():
+                if ev[0] == "token":
+                    final_parts.append(ev[1].get("text", ""))
+                    meter.mark_token()
+                yield ev
+            async for ev in finalize("local"):
+                yield ev
+            return
+        if LocalPlanner._is_negative(low):
+            state.pop("pending", None)
+            planner = LocalPlanner(user_d, state, runner, history or [])
+            for ev in planner._say("No problem — the order was not placed. Tell me if you'd like to change the cart or order something else."):
+                if ev[0] == "token":
+                    final_parts.append(ev[1].get("text", ""))
+                    meter.mark_token()
+                yield ev
+            async for ev in finalize("local"):
+                yield ev
+            return
+
+    if low in ("preview my order", "preview order", "checkout", "review my order"):
+        async for ev in consume_local():
+            if ev[0] == "token":
+                final_parts.append(ev[1].get("text", ""))
+                meter.mark_token()
+            yield ev
+        async for ev in finalize("local"):
+            yield ev
+        return
 
     if OPENAI_API_KEY:
         emitted = False

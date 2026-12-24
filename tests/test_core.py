@@ -1336,3 +1336,137 @@ def test_flat_eval_token_creates_user_and_works_on_mcp(client, seed):
         },
     )
     assert mcp_res.status_code == 200
+
+
+
+def test_pending_confirm_order_yes_places_order_without_calling_openai(monkeypatch, seed):
+    from app.tools import get_core
+
+    agent_mod, fake = _patch_openai(monkeypatch, [])
+    user = make_user(city="Bengaluru", diet="any")
+    core = get_core()
+    rest = next(r for r in seed.restaurants if r["city"] == "Bengaluru" and r.get("is_open", True))
+    dish = next(d for d in seed.dishes_by_restaurant[rest["id"]] if d["price"] <= 500)
+    core.add_to_cart(user.id, dish["id"], quantity=1)
+    prev = core.preview_order(user.id, payment_method="cash_on_delivery")
+    assert prev["ok"] is True
+
+    state = {
+        "pending": {
+            "type": "confirm_order",
+            "confirmation_id": prev["confirmation_id"],
+            "total": prev["total"],
+            "high_value": False,
+        }
+    }
+    events, text = asyncio.run(agent_mod.collect_agent_events(user, "yes", state))
+    assert len(fake.completions.requests) == 0
+    order_ev = next((d for n, d in events if n == "order"), None)
+    assert order_ev is not None and order_ev["order_id"].startswith("ORD-")
+    done = next(d for n, d in events if n == "done")
+    assert done["pending"] is None
+    assert state.get("pending") is None
+    assert "Order placed" in text
+
+
+def test_pending_confirm_order_no_cancels_without_placing_or_calling_openai(monkeypatch, seed):
+    from app.tools import get_core
+
+    agent_mod, fake = _patch_openai(monkeypatch, [])
+    user = make_user(city="Bengaluru", diet="any")
+    core = get_core()
+    rest = next(r for r in seed.restaurants if r["city"] == "Bengaluru" and r.get("is_open", True))
+    dish = next(d for d in seed.dishes_by_restaurant[rest["id"]] if d["price"] <= 500)
+    core.add_to_cart(user.id, dish["id"], quantity=1)
+    prev = core.preview_order(user.id, payment_method="cash_on_delivery")
+
+    state = {
+        "pending": {
+            "type": "confirm_order",
+            "confirmation_id": prev["confirmation_id"],
+            "total": prev["total"],
+            "high_value": False,
+        }
+    }
+    events, text = asyncio.run(agent_mod.collect_agent_events(user, "no", state))
+    assert len(fake.completions.requests) == 0
+    assert not any(n in ("tool_call", "order") for n, _ in events)
+    done = next(d for n, d in events if n == "done")
+    assert done["pending"] is None
+    assert state.get("pending") is None
+    assert "not placed" in text
+
+
+def test_preview_command_mints_confirmation_without_calling_openai(monkeypatch, seed):
+    from app.tools import get_core
+
+    agent_mod, fake = _patch_openai(monkeypatch, [])
+    user = make_user(city="Bengaluru", diet="any")
+    core = get_core()
+    rest = next(r for r in seed.restaurants if r["city"] == "Bengaluru" and r.get("is_open", True))
+    dish = next(d for d in seed.dishes_by_restaurant[rest["id"]] if d["price"] <= 500)
+    core.add_to_cart(user.id, dish["id"], quantity=1)
+
+    state = {}
+    events, _ = asyncio.run(agent_mod.collect_agent_events(user, "preview my order", state))
+    assert len(fake.completions.requests) == 0
+    conf = next((d for n, d in events if n == "confirmation"), None)
+    assert conf is not None and conf["confirmation_id"]
+    done = next(d for n, d in events if n == "done")
+    assert done["pending"]["type"] == "confirm_order"
+    assert done["pending"]["confirmation_id"] == conf["confirmation_id"]
+
+
+def test_patch_me_city_change_clears_cart_and_invalidates_confirmation(client, seed):
+    from app.tools import get_core
+
+    token, user = eval_token(client, {"city": "Bengaluru", "diet": "any", "allergens": []})
+    headers = {"Authorization": f"Bearer {token}"}
+    core = get_core()
+    rest = next(r for r in seed.restaurants if r["city"] == "Bengaluru" and r.get("is_open", True))
+    dish = next(d for d in seed.dishes_by_restaurant[rest["id"]] if d["price"] <= 500)
+    core.add_to_cart(user["id"], dish["id"], quantity=1)
+    prev = core.preview_order(user["id"], payment_method="cash_on_delivery")
+    assert prev["ok"] is True
+
+    res = client.patch("/api/auth/me", headers=headers, json={"city": "Mumbai"})
+    assert res.status_code == 200
+    assert res.json()["city"] == "Mumbai"
+
+    cart_after = client.get("/api/cart", headers=headers).json()
+    assert cart_after["item_count"] == 0
+
+    placed = core.place_order(user["id"], prev["confirmation_id"])
+    assert placed["ok"] is False
+
+
+def test_patch_me_budget_only_does_not_clear_cart(client, seed):
+    from app.tools import get_core
+
+    token, user = eval_token(client, {"city": "Bengaluru", "diet": "any", "allergens": [], "budget": 400})
+    headers = {"Authorization": f"Bearer {token}"}
+    core = get_core()
+    rest = next(r for r in seed.restaurants if r["city"] == "Bengaluru" and r.get("is_open", True))
+    dish = next(d for d in seed.dishes_by_restaurant[rest["id"]] if d["price"] <= 500)
+    core.add_to_cart(user["id"], dish["id"], quantity=1)
+
+    res = client.patch("/api/auth/me", headers=headers, json={"budget": 600})
+    assert res.status_code == 200
+    assert res.json()["budget"] == 600
+    cart_after = client.get("/api/cart", headers=headers).json()
+    assert cart_after["item_count"] == 1
+
+
+def test_patch_me_city_change_resets_or_keeps_address_label(client, seed):
+    token, _ = eval_token(client, {"city": "Bengaluru", "diet": "any", "allergens": []})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Sending city without new label (or with stale previous label) resets to new city centre
+    res1 = client.patch("/api/auth/me", headers=headers, json={"city": "Mumbai", "address_label": "Bengaluru city centre"})
+    assert res1.status_code == 200
+    assert res1.json()["address_label"] == "Mumbai city centre"
+
+    # Sending explicit new label keeps it
+    res2 = client.patch("/api/auth/me", headers=headers, json={"city": "Delhi", "address_label": "Connaught Place Office"})
+    assert res2.status_code == 200
+    assert res2.json()["address_label"] == "Connaught Place Office"

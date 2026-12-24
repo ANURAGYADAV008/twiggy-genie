@@ -265,19 +265,51 @@ async def me(user: User = Depends(get_current_user)) -> UserOut:
 
 @app.patch("/api/auth/me", response_model=UserOut)
 async def update_me(body: ProfileIn, user: User = Depends(get_current_user)) -> UserOut:
-    fields = profile_to_fields(body, base_city=user.city)
-    # If the city changes without explicit coordinates, move the address to the new city centre.
-    data = body.model_dump(exclude_unset=True)
-    if data.get("city") and data.get("address_lat") is None and data.get("address_lng") is None:
-        from .filters import city_center
+    from .filters import city_center, dish_safe, normalize_city
+    from .seed import get_seed
+    from .store import clear_user_cart, get_user_cart_items, invalidate_user_confirmations
 
-        center = city_center(fields.get("city") or user.city)
+    fields = profile_to_fields(body, base_city=user.city)
+    data = body.model_dump(exclude_unset=True)
+    old_city = normalize_city(user.city) or user.city
+    new_city = normalize_city(fields.get("city") or user.city) or user.city
+    city_changed = old_city.lower() != new_city.lower()
+
+    if city_changed:
+        clear_user_cart(user.id)
+        invalidate_user_confirmations(user.id)
+        if data.get("address_lat") is None and data.get("address_lng") is None:
+            center = city_center(new_city)
+            fields["address_lat"] = center["lat"]
+            fields["address_lng"] = center["lng"]
+            sent_label = str(data.get("address_label") or "").strip()
+            prev_label = str(user.address_label or "").strip()
+            if not sent_label or sent_label == prev_label:
+                fields["address_label"] = center["label"]
+    elif data.get("city") and data.get("address_lat") is None and data.get("address_lng") is None:
+        center = city_center(new_city)
         fields["address_lat"] = center["lat"]
         fields["address_lng"] = center["lng"]
         fields.setdefault("address_label", center["label"])
+
     updated = update_user(user.id, **fields)
     if not updated:
         raise HTTPException(status_code=404, detail="User not found")
+
+    if not city_changed and ("diet" in data or "allergens" in data):
+        seed = get_seed()
+        cart_items = get_user_cart_items(user.id)
+        if cart_items:
+            unsafe = False
+            for ci in cart_items:
+                dish = seed.dish(ci.dish_id)
+                if dish and not dish_safe(dish, updated.diet, updated.allergens or []):
+                    unsafe = True
+                    break
+            if unsafe:
+                clear_user_cart(user.id)
+                invalidate_user_confirmations(user.id)
+
     return _user_public(updated)
 
 

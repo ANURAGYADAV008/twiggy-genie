@@ -6,6 +6,7 @@ export const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
 export const DIET_LABELS = {
   any: "No restriction",
   veg: "Vegetarian",
+  eggetarian: "Eggetarian",
   jain: "Jain",
   nonveg: "Non-vegetarian",
 };

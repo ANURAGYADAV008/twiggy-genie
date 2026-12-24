@@ -238,6 +238,33 @@ def delete_eval_users() -> int:
         return len(user_ids)
 
 
+def get_user_cart_items(user_id: str) -> list[CartItem]:
+    with db_session() as db:
+        cart = db.scalar(select(Cart).where(Cart.user_id == user_id))
+        if not cart:
+            return []
+        return list(db.scalars(select(CartItem).where(CartItem.cart_id == cart.id)).all())
+
+
+def clear_user_cart(user_id: str) -> None:
+    """Empty the user's cart items and reset restaurant/high-value metadata."""
+    with db_session() as db:
+        cart = db.scalar(select(Cart).where(Cart.user_id == user_id))
+        if not cart:
+            return
+        db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
+        cart.restaurant_id = None
+        cart.requires_high_value = False
+        cart.updated_at = iso_now()
+
+
+def invalidate_user_confirmations(user_id: str) -> int:
+    """Delete all outstanding confirmation records for a user."""
+    with db_session() as db:
+        res = db.execute(delete(Confirmation).where(Confirmation.user_id == user_id))
+        return int(res.rowcount or 0)
+
+
 # ---------------------------------------------------------------------------
 # Chat sessions
 # ---------------------------------------------------------------------------

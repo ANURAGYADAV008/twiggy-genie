@@ -574,11 +574,26 @@ export default function App() {
   // -------------------------------------------------------------------------
   const saveProfile = async (fields) => {
     setSavingProfile(true);
+    const prevCity = String(user?.city || "").trim().toLowerCase();
     try {
       const updated = await api("/api/auth/me", { method: "PATCH", body: fields });
+      const nextCity = String(updated?.city || "").trim().toLowerCase();
+      const cityChanged = prevCity !== nextCity;
       setUser(updated);
-      setProfileOpen(false);
-      setNotice("Profile updated — Genie will use it for every search and order.");
+      const c = await fetchCart().catch(() => null);
+      setCart(c?.ok ? c : EMPTY_CART);
+      if (cityChanged) {
+        setConfirmation(null);
+        setSessionId(null);
+        setMessages([]);
+        setTrace([]);
+        setOrder(null);
+        setProfileOpen(false);
+        setNotice(`City changed to ${updated.city} — cart cleared. Search again for restaurants near you.`);
+      } else {
+        setProfileOpen(false);
+        setNotice("Profile updated — Genie will use it for every search and order.");
+      }
     } finally {
       setSavingProfile(false);
     }
