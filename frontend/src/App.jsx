@@ -19,11 +19,15 @@ import {
   CartPanel,
   ConfirmationCard,
   DIET_LABELS,
+  Icon,
+  LandingPage,
   Logo,
   MessageBubble,
   OrderPanel,
   ProfileModal,
+  ResultsPanel,
   ToolTracePanel,
+  inr,
 } from "./components.jsx";
 
 const EMPTY_CART = { items: [], total: 0, item_count: 0 };
@@ -32,16 +36,36 @@ const AFFIRMATIVE_RE = /^\s*(yes|yeah|yep|yup|y|ok|okay|sure|confirm|confirmed|p
 const TTS_KEY = "twiggy_genie_tts";
 
 const SUGGESTIONS = [
-  { emoji: "🌶️", title: "Spicy, under ₹300", sub: "and arriving within 30 minutes", prompt: "order something spicy under 300 that arrives in 30 minutes" },
-  { emoji: "🥗", title: "Light Jain lunch", sub: "gentle, satvik-friendly and quick", prompt: "get me a light jain lunch" },
-  { emoji: "🍛", title: "Veg dinner, no dairy", sub: "vegetarian and under ₹350", prompt: "a vegetarian dinner without dairy under 350" },
-  { emoji: "🍮", title: "Dessert under ₹150", sub: "something sweet to finish", prompt: "a dessert under 150" },
-  { emoji: "👀", title: "Something nice", sub: "let Genie ask what you fancy", prompt: "something nice" },
-  { emoji: "🛵", title: "Track my order", sub: "see the live simulated status", prompt: "track my order" },
+  { title: "Spicy, under ₹300", sub: "and arriving within 30 minutes", prompt: "order something spicy under 300 that arrives in 30 minutes" },
+  { title: "Light Jain lunch", sub: "gentle, satvik-friendly and quick", prompt: "get me a light jain lunch" },
+  { title: "Veg dinner, no dairy", sub: "vegetarian and under ₹350", prompt: "a vegetarian dinner without dairy under 350" },
+  { title: "Dessert under ₹150", sub: "something sweet to finish", prompt: "a dessert under 150" },
+  { title: "Something nice", sub: "let Genie ask what you fancy", prompt: "something nice" },
+  { title: "Track my order", sub: "see the live simulated status", prompt: "track my order" },
 ];
 
 let idCounter = 0;
 const nextId = (prefix) => `${prefix}-${Date.now()}-${++idCounter}`;
+
+// A trace "pass" has search data when it contains a finished search or menu result.
+const hasSearchData = (items) =>
+  (items || []).some(
+    (t) =>
+      !t.running &&
+      t.ok !== false &&
+      t.result &&
+      (t.name === "search_restaurants" || t.name === "get_menu")
+  );
+
+// Keep the latest restaurant/menu results visible when later turns only preview or place the order.
+function pickResultsTrace(trace, messages, fallback) {
+  if (hasSearchData(trace)) return trace;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg.role === "assistant" && hasSearchData(msg.trace)) return msg.trace;
+  }
+  return fallback;
+}
 
 function speak(text) {
   if (!("speechSynthesis" in window)) return;
@@ -66,6 +90,10 @@ function speak(text) {
 export default function App() {
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState(null);
+  const [authView, setAuthView] = useState("landing");
+  const [authMode, setAuthMode] = useState("guest");
+  const [authPrompt, setAuthPrompt] = useState("");
+  const [pendingPrompt, setPendingPrompt] = useState("");
   const [meta, setMeta] = useState(null);
   const [messages, setMessages] = useState([]);
   const [sessionId, setSessionId] = useState(null);
@@ -79,6 +107,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [profileOpen, setProfileOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [tts, setTts] = useState(() => {
     try {
       return localStorage.getItem(TTS_KEY) === "1";
@@ -176,6 +205,12 @@ export default function App() {
     }
   }
 
+  const openAuth = (mode = "guest", prompt = "") => {
+    setAuthMode(mode);
+    setAuthPrompt(String(prompt || ""));
+    setAuthView("auth");
+  };
+
   const handleAuthed = async (auth) => {
     setToken(auth.access_token);
     setUser(auth.user);
@@ -186,6 +221,9 @@ export default function App() {
     setOrder(null);
     setCart(EMPTY_CART);
     setNotice("");
+    setMobileCartOpen(false);
+    setPendingPrompt(authPrompt.trim());
+    setAuthPrompt("");
     try {
       const m = meta || (await fetchMeta());
       setMeta(m);
@@ -216,6 +254,12 @@ export default function App() {
     setOrder(null);
     setNotice("");
     setInput("");
+    setProfileOpen(false);
+    setMobileCartOpen(false);
+    setAuthView("landing");
+    setAuthMode("guest");
+    setAuthPrompt("");
+    setPendingPrompt("");
   };
 
   const newChat = () => {
@@ -227,6 +271,7 @@ export default function App() {
     setConfirmation(null);
     setInput("");
     setNotice("");
+    setMobileCartOpen(false);
   };
 
   // -------------------------------------------------------------------------
@@ -357,6 +402,15 @@ export default function App() {
   );
   sendRef.current = sendMessage;
 
+  // If the visitor typed a craving on the landing page, send it right after auth.
+  useEffect(() => {
+    if (booting || !user) return;
+    const prompt = pendingPrompt.trim();
+    if (!prompt) return;
+    setPendingPrompt("");
+    sendRef.current?.(prompt);
+  }, [booting, user, pendingPrompt]);
+
   // -------------------------------------------------------------------------
   // Cart mutations (through the same REST guardrails)
   // -------------------------------------------------------------------------
@@ -396,6 +450,17 @@ export default function App() {
   const handleRemove = (item) =>
     mutateCart(async () => {
       await api("/api/cart/items", { method: "POST", body: { dish_id: item.dish_id, quantity: 0 } });
+    });
+
+  // Add a dish straight from the results card using the same guarded cart endpoint.
+  const handleAddDish = (dish) =>
+    mutateCart(async () => {
+      const dishId = dish?.id || dish?.dish_id;
+      if (!dishId) return;
+      await api("/api/cart/items", {
+        method: "POST",
+        body: { dish_id: dishId, quantity: 1, confirmed_high_value: Boolean(cart?.requires_extra_confirmation) },
+      });
     });
 
   // -------------------------------------------------------------------------
@@ -544,72 +609,131 @@ export default function App() {
   }
 
   if (!user) {
-    return <AuthScreen meta={meta} onAuthed={handleAuthed} />;
+    if (authView === "landing") {
+      return <LandingPage meta={meta} onOpenAuth={openAuth} />;
+    }
+    return (
+      <AuthScreen
+        meta={meta}
+        onAuthed={handleAuthed}
+        initialMode={authMode}
+        initialPrompt={authPrompt}
+        onBack={() => {
+          setAuthView("landing");
+          setAuthPrompt("");
+        }}
+      />
+    );
   }
 
   const cartIsBusy = busy || cartBusy;
-  const activeTrace = trace;
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const traceForView = trace.length ? trace : lastAssistant?.trace || [];
+  const resultsTrace = pickResultsTrace(trace, messages, traceForView);
   const engine = meta?.engine || "local";
+  const noticeIsError = /error|failed|could not|denied|isn't supported|not supported|can't/i.test(notice);
+
+  const confirmationCard = confirmation ? (
+    <ConfirmationCard
+      confirmation={confirmation}
+      busy={busy}
+      onConfirm={() => sendMessage("yes")}
+      onDecline={() => sendMessage("no")}
+    />
+  ) : null;
+
+  const cartPanel = (
+    <CartPanel
+      cart={cart}
+      busy={cartIsBusy}
+      onPreview={() => sendMessage("preview my order")}
+      onClear={() => sendMessage("clear cart")}
+      onChangeQty={handleQty}
+      onRemove={handleRemove}
+    />
+  );
+
+  const orderPanel = <OrderPanel order={order} busy={busy} onRefresh={refreshOrder} onCancel={handleCancelOrder} />;
+  const cartCount = cart?.item_count || (cart?.items || []).reduce((sum, i) => sum + (i.quantity || 0), 0);
 
   return (
     <div className="app-shell">
       <header className="topbar">
-        <Logo small />
-        <div className="topbar-right">
-          <span className={`engine-badge engine-${engine}`} title="Agent engine">
-            <i />
-            {engine === "openai" ? "OpenAI tool-calling" : "Local planner"}
-          </span>
-          <button
-            type="button"
-            className={`icon-toggle ${tts ? "on" : ""}`}
-            onClick={toggleTts}
-            title={tts ? "Voice replies on" : "Read replies aloud"}
-            aria-pressed={tts}
-          >
-            {tts ? "🔊" : "🔇"} <span className="hide-sm">Voice replies</span>
-          </button>
-          <button type="button" className="profile-btn" onClick={() => setProfileOpen(true)} title="Edit profile">
-            <span className="avatar">{(user.name || "G").slice(0, 1).toUpperCase()}</span>
-            <span className="profile-btn-text">
-              <strong>{user.name}</strong>
-              <small>{profileChips.slice(0, 3).join(" · ")}</small>
+        <div className="topbar-inner">
+          <Logo small />
+          <div className="topbar-center">
+            <button
+              type="button"
+              className="city-selector"
+              onClick={() => setProfileOpen(true)}
+              title="Change city in your profile"
+            >
+              <Icon name="pin" size={15} />
+              <span>{user.city}</span>
+              <Icon name="chevronDown" size={14} />
+            </button>
+          </div>
+          <div className="topbar-right">
+            <span className="engine-indicator" title="Agent engine">
+              engine <strong>{engine}</strong>
             </span>
-          </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={newChat} disabled={busy} title="Start a new chat">
-            ＋ New chat
-          </button>
-          <button type="button" className="icon-btn" onClick={logout} title="Log out" aria-label="Log out">
-            ⏻
-          </button>
+            <button
+              type="button"
+              className={`icon-toggle voice-toggle ${tts ? "on" : ""}`}
+              onClick={toggleTts}
+              title={tts ? "Voice replies on" : "Read replies aloud"}
+              aria-pressed={tts}
+              aria-label={tts ? "Voice replies on" : "Voice replies off"}
+            >
+              <Icon name={tts ? "volumeOn" : "volumeOff"} size={16} />
+              <span className="hide-sm">Voice</span>
+            </button>
+            <button type="button" className="profile-chip" onClick={() => setProfileOpen(true)} title="Edit profile">
+              <span className="avatar">{(user.name || "G").slice(0, 1).toUpperCase()}</span>
+              <span className="profile-chip-text">
+                <strong>{user.name}</strong>
+                <small>{profileChips.slice(0, 3).join(" · ")}</small>
+              </span>
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm new-chat-btn" onClick={newChat} disabled={busy} title="Start a new chat">
+              <Icon name="plus" size={15} />
+              <span className="hide-sm">New chat</span>
+            </button>
+            <button type="button" className="icon-btn" onClick={logout} title="Log out" aria-label="Log out">
+              <Icon name="logout" size={17} />
+            </button>
+          </div>
         </div>
       </header>
 
       <main className="workspace">
         <section className="chat-panel" aria-label="Chat">
+          <header className="chat-head">
+            <div>
+              <h2>Twiggy Genie</h2>
+              <p>Your food assistant · {user.city}</p>
+            </div>
+            <div className="chat-head-actions">
+              <button type="button" className="icon-btn" onClick={newChat} disabled={busy} title="New chat" aria-label="New chat">
+                <Icon name="compose" size={17} />
+              </button>
+            </div>
+          </header>
+
           <div className="chat-scroll" ref={chatScrollRef}>
             {messages.length === 0 ? (
               <div className="welcome">
-                <div className="welcome-badge">🧞</div>
-                <h1>
-                  Hi {String(user.name || "there").split(" ")[0]}, what are you craving?
-                </h1>
+                <h1>Hi {String(user.name || "there").split(" ")[0]}, what are you craving?</h1>
                 <p className="welcome-sub">
                   I&apos;ll find something that fits your profile — <strong>{DIET_LABELS[user.diet] || user.diet}</strong>
                   {(user.allergens || []).length > 0 ? `, avoiding ${user.allergens.map((a) => ALLERGEN_LABELS[a] || a).join(" & ")}` : ""} — in{" "}
                   <strong>{user.city}</strong>. I always show a preview and ask before placing an order.
                 </p>
-                <div className="suggestion-grid">
+                <div className="suggestions">
                   {SUGGESTIONS.map((s) => (
                     <button key={s.title} type="button" className="suggestion" onClick={() => sendMessage(s.prompt)}>
-                      <span className="sug-emoji" aria-hidden="true">
-                        {s.emoji}
-                      </span>
-                      <span>
-                        <strong>{s.title}</strong>
-                        <small>{s.sub}</small>
-                      </span>
+                      <strong>{s.title}</strong>
+                      <small>{s.sub}</small>
                     </button>
                   ))}
                 </div>
@@ -627,22 +751,55 @@ export default function App() {
             )}
           </div>
 
+          <ToolTracePanel trace={traceForView} busy={busy} />
+
           {notice && (
-            <div className="notice" role="status">
+            <div className={`notice ${noticeIsError ? "notice-danger" : ""}`} role="status">
               <span>{notice}</span>
               <button type="button" className="icon-btn" onClick={() => setNotice("")} aria-label="Dismiss">
-                ✕
+                <Icon name="close" size={14} />
               </button>
             </div>
           )}
 
           <div className="composer-wrap">
+            <div className={`mobile-cart ${mobileCartOpen ? "open" : ""}`}>
+              <button
+                type="button"
+                className="mobile-cart-toggle"
+                onClick={() => setMobileCartOpen((open) => !open)}
+                aria-expanded={mobileCartOpen}
+                aria-controls="mobile-cart-sheet"
+              >
+                <span className="mc-left">
+                  <Icon name="cart" size={16} />
+                  <span>Your order</span>
+                  {cartCount > 0 && (
+                    <span className="mc-count">
+                      {cartCount} item{cartCount === 1 ? "" : "s"} · {inr(cart.total)}
+                    </span>
+                  )}
+                </span>
+                <span className="mc-right">
+                  {confirmation && <span className="mc-badge">Confirm</span>}
+                  <Icon name="chevronDown" size={16} className="mc-chevron" />
+                </span>
+              </button>
+              {mobileCartOpen && (
+                <div className="mobile-cart-sheet" id="mobile-cart-sheet">
+                  {confirmationCard}
+                  {cartPanel}
+                  {orderPanel}
+                </div>
+              )}
+            </div>
+
             <div className="quick-chips">
               {[
-                ["🛒 View cart", "view cart"],
-                ["🧾 Preview order", "preview my order"],
-                ["🛵 Track order", "track my order"],
-                ["🧹 Clear cart", "clear cart"],
+                ["View cart", "view cart"],
+                ["Preview order", "preview my order"],
+                ["Track order", "track my order"],
+                ["Clear cart", "clear cart"],
               ].map(([label, prompt]) => (
                 <button key={prompt} type="button" className="quick-chip" onClick={() => sendMessage(prompt)} disabled={busy}>
                   {label}
@@ -664,7 +821,7 @@ export default function App() {
                 aria-label={listening ? "Stop voice input" : "Start voice input"}
                 aria-pressed={listening}
               >
-                {listening ? "⏹" : "🎙️"}
+                <Icon name={listening ? "stop" : "mic"} size={17} />
               </button>
               <textarea
                 ref={textareaRef}
@@ -682,39 +839,34 @@ export default function App() {
                     sendMessage(input);
                   }
                 }}
-                placeholder={listening ? "Listening… speak your order" : "Ask Genie for a dish, cuisine or budget…"}
+                placeholder={listening ? "Listening… speak your order" : "Ask Twiggy anything…"}
                 aria-label="Message Twiggy Genie"
                 maxLength={2000}
               />
               <button type="submit" className="send-btn" disabled={busy || !input.trim()} aria-label="Send message">
-                {busy ? <span className="spinner" /> : "➤"}
+                {busy ? <span className="spinner" /> : <Icon name="send" size={17} />}
               </button>
             </form>
             <p className="composer-hint">
-              Enter to send · Shift+Enter for a new line · {listening ? "Listening… click ⏹ to stop" : "🎙️ voice input uses your browser microphone"}
+              Enter to send · Shift+Enter for a new line ·{" "}
+              {listening ? "Listening… click stop to finish" : "Voice input uses your browser microphone"}
             </p>
           </div>
         </section>
 
+        <ResultsPanel
+          trace={resultsTrace}
+          cart={cart}
+          busy={cartIsBusy}
+          onAddDish={handleAddDish}
+          onChangeQty={handleQty}
+          user={user}
+        />
+
         <aside className="side-panel" aria-label="Order details">
-          {confirmation && (
-            <ConfirmationCard
-              confirmation={confirmation}
-              busy={busy}
-              onConfirm={() => sendMessage("yes")}
-              onDecline={() => sendMessage("no")}
-            />
-          )}
-          <OrderPanel order={order} busy={busy} onRefresh={refreshOrder} onCancel={handleCancelOrder} />
-          <CartPanel
-            cart={cart}
-            busy={cartIsBusy}
-            onPreview={() => sendMessage("preview my order")}
-            onClear={() => sendMessage("clear cart")}
-            onChangeQty={handleQty}
-            onRemove={handleRemove}
-          />
-          <ToolTracePanel trace={activeTrace.length ? activeTrace : lastAssistant?.trace || []} busy={busy} />
+          {confirmationCard}
+          {cartPanel}
+          {orderPanel}
         </aside>
       </main>
 

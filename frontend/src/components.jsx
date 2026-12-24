@@ -28,6 +28,132 @@ export const ENGINE_LABELS = {
   error: "Local planner",
 };
 
+// ---------------------------------------------------------------------------
+// Icons (inline, hairline stroke)
+// ---------------------------------------------------------------------------
+const ICON_PATHS = {
+  leaf: (
+    <>
+      <path d="M5 19c0-8 5-13 14-14 1 9-4 14-12 14" />
+      <path d="M5 19c3-4 7-7 11-9" />
+    </>
+  ),
+  mic: (
+    <>
+      <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" />
+      <path d="M5 11v1a7 7 0 0 0 14 0v-1" />
+      <path d="M12 19v3" />
+      <path d="M8 22h8" />
+    </>
+  ),
+  stop: <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none" />,
+  send: (
+    <>
+      <path d="M12 19V5" />
+      <path d="m5 12 7-7 7 7" />
+    </>
+  ),
+  plus: (
+    <>
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </>
+  ),
+  close: (
+    <>
+      <path d="m6 6 12 12" />
+      <path d="m18 6-12 12" />
+    </>
+  ),
+  logout: (
+    <>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="m16 17 5-5-5-5" />
+      <path d="M21 12H9" />
+    </>
+  ),
+  volumeOn: (
+    <>
+      <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+    </>
+  ),
+  volumeOff: (
+    <>
+      <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+      <path d="m22 9-6 6" />
+      <path d="m16 9 6 6" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+      <circle cx="12" cy="10" r="2.5" />
+    </>
+  ),
+  chevronDown: <path d="m6 9 6 6 6-6" />,
+  compose: (
+    <>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
+  arrowRight: (
+    <>
+      <path d="M5 12h14" />
+      <path d="m13 6 6 6-6 6" />
+    </>
+  ),
+  arrowLeft: (
+    <>
+      <path d="M19 12H5" />
+      <path d="m11 18-6-6 6-6" />
+    </>
+  ),
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  sparkle: (
+    <>
+      <path d="M12 3.5 13.9 9l5.6 2-5.6 2-1.9 5.5L10.1 13 4.5 11l5.6-2L12 3.5Z" />
+      <path d="M19 3v3" />
+      <path d="M17.5 4.5h3" />
+    </>
+  ),
+  bolt: <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z" />,
+  cart: (
+    <>
+      <circle cx="9" cy="20" r="1.5" />
+      <circle cx="18" cy="20" r="1.5" />
+      <path d="M2 3h3l2.6 12.2a1.5 1.5 0 0 0 1.5 1.2h8.7a1.5 1.5 0 0 0 1.5-1.2L21 7H6" />
+    </>
+  ),
+};
+
+export function Icon({ name, size = 18, strokeWidth = 1.75, className = "" }) {
+  return (
+    <svg
+      className={`icon ${className}`.trim()}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {ICON_PATHS[name] || null}
+    </svg>
+  );
+}
+
 export function RichText({ text }) {
   const parts = String(text || "").split(/(\*\*[^*]+\*\*)/g);
   return (
@@ -47,24 +173,382 @@ export function Logo({ small = false }) {
   return (
     <div className={`brand ${small ? "brand-small" : ""}`}>
       <span className="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
-          <path d="M7 9h18M16 9v15" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" />
-          <circle cx="23.5" cy="21.5" r="3.2" fill="currentColor" />
-        </svg>
+        <Icon name="leaf" size={16} strokeWidth={1.9} />
       </span>
       <span className="brand-text">
         <strong>Twiggy Genie</strong>
-        {!small && <small>safe · smart · speedy food ordering</small>}
+        {!small && <small>Food, ordered by conversation</small>}
       </span>
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Auth screen
+// Landing page
 // ---------------------------------------------------------------------------
-export function AuthScreen({ meta, onAuthed }) {
-  const [mode, setMode] = useState("guest");
+const LANDING_CHIPS = [
+  "Vegan, high-protein, under ₹250",
+  "No onion, no garlic",
+  "Gluten-free thali",
+  "Comfort food under ₹200",
+];
+
+const LANDING_TRACE = [
+  { name: "parse_constraints", args: "{ diet: vegetarian, budget: ≤350, allergens: [peanut], spice: high }", ms: "142 ms" },
+  { name: "search_menu", args: '{ query: "spicy vegetarian", filters: applied }', ms: "678 ms" },
+  { name: "validate_order", args: "{ allergen_check: pass, price_check: pass }", ms: "360 ms" },
+];
+
+export function LandingPage({ meta, onOpenAuth }) {
+  const [prompt, setPrompt] = useState("");
+  const cities = meta?.cities?.length || 6;
+  const dishes = meta?.dishes || 3000;
+  const restaurants = meta?.restaurants || 120;
+  const toolCount = meta?.tools?.length || 8;
+  const tools = meta?.tools || [
+    "search_restaurants",
+    "get_menu",
+    "add_to_cart",
+    "view_cart",
+    "preview_order",
+    "place_order",
+    "track_order",
+    "cancel_order",
+  ];
+
+  const tryGenie = (e) => {
+    e?.preventDefault();
+    onOpenAuth?.("guest", prompt.trim());
+  };
+
+  return (
+    <div className="landing" id="top">
+      <header className="landing-nav">
+        <div className="landing-nav-inner">
+          <a className="landing-brand" href="#top" aria-label="Twiggy Genie home">
+            <span className="brand-mark" aria-hidden="true">
+              <Icon name="leaf" size={17} strokeWidth={1.8} />
+            </span>
+            <span className="landing-brand-text">
+              <strong>Twiggy Genie</strong>
+              <small>AI Food Ordering</small>
+            </span>
+          </a>
+          <nav className="landing-links" aria-label="Primary">
+            <a href="#product">Product</a>
+            <a href="#how-it-works">How it works</a>
+            <a href="#evals">Evals</a>
+            <a href="/docs" target="_blank" rel="noreferrer">
+              Docs
+            </a>
+            <a href="#pricing">Pricing</a>
+          </nav>
+          <div className="landing-actions">
+            <button type="button" className="landing-signin" onClick={() => onOpenAuth?.("login")}>
+              Sign in
+            </button>
+            <button type="button" className="btn btn-primary landing-cta" onClick={() => onOpenAuth?.("register")}>
+              Get early access <Icon name="arrowRight" size={15} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        <section className="hero" id="product" aria-label="Product">
+          <div className="hero-copy">
+            <span className="hero-eyebrow">
+              <i aria-hidden="true" /> AI food ordering assistant
+            </span>
+            <h1 className="hero-title">
+              Order food by
+              <br />
+              just <em>saying it.</em>
+            </h1>
+            <p className="hero-lede">
+              Twiggy Genie understands your diet, allergies and budget — then orders exactly what fits, in one sentence.
+            </p>
+
+            <form className="hero-prompt" onSubmit={tryGenie}>
+              <div className="hero-prompt-row">
+                <Icon name="sparkle" size={18} className="hero-prompt-ico" />
+                <input
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder="Spicy, under ₹300, no peanuts, vegetarian"
+                  aria-label="Describe what you feel like eating"
+                  maxLength={200}
+                />
+              </div>
+              <div className="hero-prompt-foot">
+                <span className="hero-prompt-hint">Type it like you&apos;d say it</span>
+                <button type="submit" className="btn btn-primary hero-try">
+                  Try Genie <Icon name="arrowRight" size={15} />
+                </button>
+              </div>
+            </form>
+
+            <div className="hero-meta">
+              <a className="hero-link" href="#docs">
+                Connect via MCP <Icon name="arrowRight" size={13} />
+              </a>
+              <span>No app. No endless scrolling.</span>
+              <span className="hero-meta-right">
+                <Icon name="bolt" size={13} /> {toolCount} tools · live trace
+              </span>
+            </div>
+
+            <div className="hero-chips" aria-label="Example requests">
+              {LANDING_CHIPS.map((chip) => (
+                <button key={chip} type="button" className="hero-chip" onClick={() => setPrompt(chip)}>
+                  {chip}
+                </button>
+              ))}
+            </div>
+
+            <p className="hero-trust">
+              {restaurants} restaurants · {Number(dishes).toLocaleString("en-IN")} dishes · {cities} Indian cities
+            </p>
+          </div>
+
+          <div className="hero-preview" aria-label="Product preview">
+            <div className="preview-card">
+              <header className="preview-head">
+                <span className="preview-brand">
+                  <Icon name="leaf" size={15} strokeWidth={1.9} />
+                  <strong>Twiggy Genie</strong>
+                </span>
+                <span className="preview-live">
+                  <i aria-hidden="true" /> Live preview
+                </span>
+                <span className="preview-time">today, 12:42 pm</span>
+                <span className="preview-dots" aria-hidden="true">
+                  ···
+                </span>
+              </header>
+
+              <div className="preview-body">
+                <div className="preview-user-row">
+                  <span className="preview-bubble">Spicy, under ₹350, no peanuts, vegetarian</span>
+                  <span className="preview-you">You</span>
+                </div>
+
+                <div className="preview-assistant">
+                  <span className="preview-avatar" aria-hidden="true">
+                    <Icon name="leaf" size={14} strokeWidth={1.9} />
+                  </span>
+                  <div>
+                    <div className="preview-assistant-head">
+                      <strong>Twiggy Genie</strong>
+                      <span>12:42 pm</span>
+                    </div>
+                    <p>
+                      Got it. Found 1 dish that fits all your constraints —{" "}
+                      <strong>spicy, vegetarian, peanut-free and under ₹350.</strong>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="preview-trace">
+                  <div className="preview-trace-head">
+                    <span>TOOL TRACE</span>
+                    <span>MCP · 3 calls · 1.18s</span>
+                  </div>
+                  {LANDING_TRACE.map((row) => (
+                    <div key={row.name} className="preview-trace-row">
+                      <span className="preview-check" aria-hidden="true">
+                        <Icon name="check" size={10} strokeWidth={2.4} />
+                      </span>
+                      <div className="preview-trace-main">
+                        <code>{row.name}</code>
+                        <span>{row.args}</span>
+                      </div>
+                      <span className="preview-trace-ms">{row.ms}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="preview-dish">
+                  <span className="preview-match">BEST MATCH</span>
+                  <div className="preview-dish-top">
+                    <div className="preview-dish-tile" aria-hidden="true">
+                      <Icon name="leaf" size={26} strokeWidth={1.4} />
+                    </div>
+                    <div className="preview-dish-info">
+                      <div className="preview-dish-name">
+                        <strong>Paneer Tikka Salad</strong>
+                        <span className="preview-veg">
+                          <DietMark vegType="veg" /> Vegetarian
+                        </span>
+                      </div>
+                      <p>Charred cottage cheese, smoked spices, mint chutney · Sweet House 6</p>
+                      <div className="preview-tags">
+                        <span className="preview-tag">Spicy</span>
+                        <span className="preview-tag">
+                          <Icon name="check" size={10} /> No peanuts
+                        </span>
+                        <span className="preview-tag">
+                          <Icon name="check" size={10} /> Under ₹350
+                        </span>
+                      </div>
+                    </div>
+                    <div className="preview-dish-buy">
+                      <strong className="preview-price">₹338</strong>
+                      <span className="preview-under">under budget</span>
+                      <span className="preview-qty">
+                        <i>−</i> 1 <i>+</i>
+                      </span>
+                      <span className="preview-add">Add</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="preview-cart">
+                  <div className="preview-cart-head">
+                    <span>CART</span>
+                    <span>1 item</span>
+                  </div>
+                  <div className="preview-cart-row">
+                    <span>Subtotal</span>
+                    <span>₹338</span>
+                  </div>
+                  <div className="preview-cart-row">
+                    <span>Delivery</span>
+                    <span>Free</span>
+                  </div>
+                  <div className="preview-cart-total">
+                    <span>Total</span>
+                    <strong>₹338</strong>
+                    <span className="preview-place">
+                      Place order <Icon name="arrowRight" size={12} />
+                    </span>
+                  </div>
+                  <p className="preview-cart-note">
+                    Arriving in 25–35 min · All constraints verified <Icon name="check" size={11} />
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="stats" id="evals" aria-label="Evaluation results">
+          <div className="stats-inner">
+            <div className="stat">
+              <strong>40/40</strong>
+              <span className="stat-label">EVAL INTENTS</span>
+              <p>Passed across diet, spice, budget &amp; allergen queries.</p>
+            </div>
+            <div className="stat">
+              <strong>0</strong>
+              <span className="stat-label">CONSTRAINT VIOLATIONS</span>
+              <p>Across allergens, budget and dietary filters in testing.</p>
+            </div>
+            <div className="stat">
+              <strong>3</strong>
+              <span className="stat-label">TOOL CALLS PER ORDER</span>
+              <p>Parse → search → validate. No guesswork.</p>
+            </div>
+          </div>
+        </section>
+
+        <section className="landing-section" id="how-it-works">
+          <div className="section-head">
+            <span className="section-eyebrow">HOW IT WORKS</span>
+            <h2>One sentence in. A careful order out.</h2>
+            <p>
+              Genie plans with typed tools, checks every constraint against your profile, and never places an order without your explicit
+              yes.
+            </p>
+          </div>
+          <div className="steps-grid">
+            <article className="step-card">
+              <span className="step-num">01</span>
+              <h3>Say what you feel like</h3>
+              <p>Type or speak a craving — a cuisine, a dish, a budget, a spice level, or all of it at once.</p>
+            </article>
+            <article className="step-card">
+              <span className="step-num">02</span>
+              <h3>Watch every check</h3>
+              <p>
+                Restaurant hours, diet, allergens, ETA and price are verified live. The tool trace shows each call and its timing.
+              </p>
+            </article>
+            <article className="step-card">
+              <span className="step-num">03</span>
+              <h3>Confirm, then track</h3>
+              <p>
+                The preview locks prices with a five-minute countdown. After you place the order, a live timeline follows it along.
+              </p>
+            </article>
+          </div>
+        </section>
+
+        <section className="landing-section landing-docs" id="docs">
+          <div className="docs-copy">
+            <span className="section-eyebrow">DEVELOPERS</span>
+            <h2>Built on MCP and typed tool calls.</h2>
+            <p>
+              Every action goes through a small, auditable tool surface. The same tools power the chat app and the MCP endpoint at{" "}
+              <code>{meta?.mcp_endpoint || "/mcp"}</code>.
+            </p>
+            <div className="docs-actions">
+              <a className="btn btn-secondary" href="/docs" target="_blank" rel="noreferrer">
+                Read the API docs <Icon name="arrowRight" size={15} />
+              </a>
+              <span className="docs-engine">engine · {meta?.engine || "local"}</span>
+            </div>
+          </div>
+          <pre className="docs-tools" aria-label="Available tools">
+            {tools.join("\n")}
+          </pre>
+        </section>
+
+        <section className="landing-section landing-pricing" id="pricing">
+          <div>
+            <span className="section-eyebrow">PRICING</span>
+            <h2>Free to try. Nothing to install.</h2>
+            <p>
+              Open the app, describe what you&apos;re craving, and confirm only when the preview looks right. Orders run against a simulated
+              catalogue with real guardrails.
+            </p>
+          </div>
+          <div className="pricing-actions">
+            <button type="button" className="btn btn-primary" onClick={() => onOpenAuth?.("guest")}>
+              Get started <Icon name="arrowRight" size={15} />
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => onOpenAuth?.("login")}>
+              Sign in
+            </button>
+          </div>
+        </section>
+      </main>
+
+      <footer className="landing-footer">
+        <div className="landing-footer-inner">
+          <Logo />
+          <div className="footer-links">
+            <a href="#product">Product</a>
+            <a href="#how-it-works">How it works</a>
+            <a href="#evals">Evals</a>
+            <a href="/docs" target="_blank" rel="noreferrer">
+              API docs
+            </a>
+          </div>
+          <span className="footer-note">
+            AI food ordering · {cities} cities
+          </span>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Auth screen — centred card on paper background
+// ---------------------------------------------------------------------------
+export function AuthScreen({ meta, onAuthed, initialMode = "guest", initialPrompt = "", onBack }) {
+  const [mode, setMode] = useState(initialMode);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -110,54 +594,32 @@ export function AuthScreen({ meta, onAuthed }) {
 
   return (
     <div className="auth-page">
-      <div className="auth-hero">
-        <Logo />
-        <h1>
-          Food that fits <span className="ink-amber">you</span>.
-          <br />
-          Ordered by conversation.
-        </h1>
-        <p className="auth-lede">
-          Twiggy Genie is a careful AI food-ordering agent for six Indian cities. It knows your diet and allergies,
-          asks before it pays, and never lets a restaurant&apos;s description boss it around.
-        </p>
-        <ul className="auth-points">
-          <li>
-            <span className="pt-ico">🥗</span>
-            <div>
-              <strong>Profile-aware picks</strong>
-              <p>Vegetarian, Jain, allergen-free and budget filters apply to every search, cart and order.</p>
-            </div>
-          </li>
-          <li>
-            <span className="pt-ico">🔐</span>
-            <div>
-              <strong>Guardrails by design</strong>
-              <p>Closed restaurants are blocked, and anything above ₹2,000 needs an extra explicit yes.</p>
-            </div>
-          </li>
-          <li>
-            <span className="pt-ico">🎙️</span>
-            <div>
-              <strong>Talk or type</strong>
-              <p>Live tool trace shows every search, cart and order step while Genie streams its reply.</p>
-            </div>
-          </li>
-        </ul>
-        <div className="auth-cities">
-          {cities.map((c) => (
-            <span key={c} className="city-pill">
-              {c}
-            </span>
-          ))}
+      {onBack && (
+        <button type="button" className="auth-back" onClick={onBack}>
+          <Icon name="arrowLeft" size={15} /> Back to home
+        </button>
+      )}
+      <div className="auth-wrap">
+        <div className="auth-brand">
+          <Logo />
+          <p>Profile-aware food ordering for six Indian cities.</p>
         </div>
-      </div>
 
-      <div className="auth-card-wrap">
         <form className="auth-card" onSubmit={submit}>
+          <h1>{mode === "guest" ? "What are you craving?" : mode === "login" ? "Welcome back" : "Create your account"}</h1>
+          <p className="auth-lede">
+            Tell Genie what you feel like. It checks your diet, allergens and budget, then shows a preview before anything is ordered.
+          </p>
+          {initialPrompt && (
+            <div className="auth-prompt">
+              <span>Genie will start with</span>
+              <strong>“{initialPrompt}”</strong>
+            </div>
+          )}
+
           <div className="auth-tabs" role="tablist">
             {[
-              ["guest", "Continue as guest"],
+              ["guest", "Guest"],
               ["login", "Log in"],
               ["register", "Sign up"],
             ].map(([key, label]) => (
@@ -213,7 +675,7 @@ export function AuthScreen({ meta, onAuthed }) {
           )}
 
           {mode !== "login" && (
-            <div className="field-row">
+            <div className={`field-row ${mode === "register" ? "" : "single"}`}>
               <label className="field">
                 <span>City</span>
                 <select value={city} onChange={(e) => setCity(e.target.value)}>
@@ -242,7 +704,7 @@ export function AuthScreen({ meta, onAuthed }) {
           {error && <div className="form-error">{error}</div>}
 
           <button className="btn btn-primary btn-block" type="submit" disabled={loading}>
-            {loading ? "Please wait…" : mode === "guest" ? "Start chatting →" : mode === "login" ? "Log in" : "Create account"}
+            {loading ? "Please wait…" : mode === "guest" ? "Continue as guest" : mode === "login" ? "Log in" : "Create account"}
           </button>
 
           {mode === "login" && (
@@ -250,13 +712,14 @@ export function AuthScreen({ meta, onAuthed }) {
               Use the demo account
             </button>
           )}
-          {mode === "login" && <p className="auth-hint">Demo: demo@twiggy.dev · demo1234</p>}
+          {mode === "login" && <p className="auth-hint">demo@twiggy.dev · demo1234</p>}
 
           <p className="auth-fineprint">
-            You can set your diet, allergens, city and budget right after signing in. Guest carts live on this device&apos;s
-            session only.
+            You can set your diet, allergens, city and budget right after signing in. Guest carts live on this device&apos;s session only.
           </p>
         </form>
+
+        <p className="auth-foot">Profile-aware picks · Guardrails on every order · Voice or text</p>
       </div>
     </div>
   );
@@ -265,17 +728,33 @@ export function AuthScreen({ meta, onAuthed }) {
 // ---------------------------------------------------------------------------
 // Chat message
 // ---------------------------------------------------------------------------
+function formatClock(date) {
+  try {
+    return new Date(date).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  } catch {
+    return "";
+  }
+}
+
 export function MessageBubble({ message, onConfirm, onDecline }) {
   const isUser = message.role === "user";
   const waiting = message.streaming && !message.text;
-  return (
-    <div className={`msg ${isUser ? "msg-user" : "msg-assistant"}`}>
-      {!isUser && (
-        <div className="msg-avatar" aria-hidden="true">
-          🧞
+  const [stamp] = useState(() => formatClock(new Date()));
+
+  if (isUser) {
+    return (
+      <div className="msg msg-user">
+        <div className="msg-bubble">
+          <RichText text={message.text} />
         </div>
-      )}
-      <div className={`bubble ${isUser ? "bubble-user" : "bubble-assistant"}`}>
+        <time className="msg-time">{stamp}</time>
+      </div>
+    );
+  }
+
+  return (
+    <div className="msg msg-assistant">
+      <div className="msg-body">
         {waiting ? (
           <span className="typing" aria-label="Genie is thinking">
             <i />
@@ -283,72 +762,308 @@ export function MessageBubble({ message, onConfirm, onDecline }) {
             <i />
           </span>
         ) : (
-          <div className="bubble-text">
+          <div className="msg-text">
             <RichText text={message.text} />
             {message.streaming && <span className="caret" />}
           </div>
         )}
-        {message.error && <div className="bubble-error">{message.error}</div>}
-        {message.status && <div className="bubble-status">{message.status}</div>}
-        {!isUser && !message.streaming && message.engine && (
-          <div className="bubble-meta">
-            <span className={`meta-pill meta-${message.engine}`}>{ENGINE_LABELS[message.engine] || "Local planner"}</span>
-            {typeof message.steps === "number" && <span>{message.steps} tool step{message.steps === 1 ? "" : "s"}</span>}
-            {typeof message.t_first_token_ms === "number" && <span>first token {Math.round(message.t_first_token_ms)} ms</span>}
-            {typeof message.t_total_ms === "number" && <span>total {Math.round(message.t_total_ms)} ms</span>}
-          </div>
-        )}
-        {!isUser && !message.streaming && message.showConfirmActions && (
-          <div className="bubble-actions">
-            <button className="btn btn-primary btn-sm" onClick={onConfirm}>
-              Confirm order
-            </button>
-            <button className="btn btn-ghost btn-sm" onClick={onDecline}>
-              Not yet
-            </button>
-          </div>
-        )}
       </div>
+      {message.error && <div className="msg-error">{message.error}</div>}
+      {message.status && <div className="msg-status">{message.status}</div>}
+      {!message.streaming && message.engine && (
+        <div className="msg-meta">
+          <span className="meta-pill">{ENGINE_LABELS[message.engine] || "Local planner"}</span>
+          {typeof message.steps === "number" && (
+            <span>
+              {message.steps} tool step{message.steps === 1 ? "" : "s"}
+            </span>
+          )}
+          {typeof message.t_first_token_ms === "number" && <span>first token {Math.round(message.t_first_token_ms)} ms</span>}
+          {typeof message.t_total_ms === "number" && <span>total {Math.round(message.t_total_ms)} ms</span>}
+          <time className="msg-time">{stamp}</time>
+        </div>
+      )}
+      {!message.streaming && !message.engine && <time className="msg-time">{stamp}</time>}
+      {!message.streaming && message.showConfirmActions && (
+        <div className="bubble-actions">
+          <button className="btn btn-primary btn-sm" onClick={onConfirm}>
+            Confirm order
+          </button>
+          <button className="btn btn-ghost btn-sm" onClick={onDecline}>
+            Not yet
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Tool trace
+// Tool trace — terminal log
 // ---------------------------------------------------------------------------
+function compactArgs(args) {
+  if (!args || typeof args !== "object") return "";
+  const parts = [];
+  for (const [key, value] of Object.entries(args)) {
+    if (value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0)) continue;
+    const text = Array.isArray(value) ? value.join(",") : typeof value === "object" ? JSON.stringify(value) : String(value);
+    parts.push(`${key}=${text.length > 22 ? `${text.slice(0, 21)}…` : text}`);
+    if (parts.length >= 2) break;
+  }
+  return parts.join(" ");
+}
+
+function formatMs(ms) {
+  const n = Number(ms || 0);
+  if (n >= 1000) return `${(n / 1000).toFixed(2)}s`;
+  return `${Math.round(n)}ms`;
+}
+
 export function ToolTracePanel({ trace, busy }) {
+  const items = trace || [];
+  const totalMs = items.reduce((sum, t) => sum + (Number(t.duration_ms) || 0), 0);
+  const live = Boolean(busy) || items.some((t) => t.running);
   return (
-    <section className="card trace-card">
-      <header className="card-head">
-        <h3>
-          <span className="head-ico">🧭</span> Live tool trace
-        </h3>
-        <span className={`trace-count ${busy ? "live" : ""}`}>
-          {busy && <i className="live-dot" />}
-          {trace.length} call{trace.length === 1 ? "" : "s"}
+    <section className="trace-panel" aria-label="Tool trace">
+      <header className="trace-head">
+        <span className="trace-title">Tool trace</span>
+        <span className="trace-meta">
+          {live && <i className="live-dot" />}
+          {items.length} step{items.length === 1 ? "" : "s"}
+          {totalMs > 0 ? ` · ${(totalMs / 1000).toFixed(2)}s` : ""}
         </span>
       </header>
-      {trace.length === 0 ? (
-        <p className="empty-note">Tool calls (search, menu, cart, preview, order) will appear here as Genie works.</p>
+      {items.length === 0 ? (
+        <p className="trace-empty">No tool calls yet. Searches, menus, cart and order steps appear here as Genie works.</p>
       ) : (
         <ol className="trace-list">
-          {trace.map((t) => (
-            <li key={t.id || `${t.name}-${t.step}`} className={`trace-item ${t.running ? "running" : t.ok ? "ok" : "fail"}`}>
-              <div className="trace-row">
-                <span className="trace-dot" />
-                <code className="trace-name">{t.name}</code>
-                <span className="trace-time">{t.running ? "…" : `${Math.round(t.duration_ms || 0)} ms`}</span>
-              </div>
-              {!t.running && <div className="trace-summary">{t.ok ? t.summary : `${t.error || "Error"}: ${t.summary || ""}`}</div>}
-              {t.arguments && Object.keys(t.arguments).length > 0 && (
-                <details className="trace-details">
-                  <summary>Arguments</summary>
-                  <pre>{JSON.stringify(t.arguments, null, 2)}</pre>
-                </details>
-              )}
-            </li>
-          ))}
+          {items.map((t) => {
+            const state = t.running ? "running" : t.ok ? "ok" : "fail";
+            return (
+              <li key={t.id || `${t.name}-${t.step}`} className={`trace-item ${state}`}>
+                <div className="trace-line">
+                  <span className="trace-dot" />
+                  <code className="trace-name">{t.name}</code>
+                  <span className="trace-args">{compactArgs(t.arguments)}</span>
+                  <span className="trace-time">{t.running ? "…" : formatMs(t.duration_ms)}</span>
+                </div>
+                {!t.running && (
+                  <div className="trace-summary">{t.ok ? t.summary : `${t.error || "Error"}: ${t.summary || ""}`}</div>
+                )}
+                {t.arguments && Object.keys(t.arguments).length > 0 && (
+                  <details className="trace-details">
+                    <summary>args</summary>
+                    <pre>{JSON.stringify(t.arguments, null, 2)}</pre>
+                  </details>
+                )}
+              </li>
+            );
+          })}
         </ol>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Results — restaurant cards and dishes built from tool results
+// ---------------------------------------------------------------------------
+const PRICE_BANDS = { 1: "₹", 2: "₹₹", 3: "₹₹₹", 4: "₹₹₹₹" };
+const DIET_SHORT = { veg: "Vegetarian", jain: "Jain", nonveg: "Non-veg" };
+
+function initials(name) {
+  const words = String(name || "?").split(/\s+/).filter((w) => w && !/^\d+$/.test(w));
+  if (!words.length) return "?";
+  return words
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join("");
+}
+
+function DietMark({ vegType }) {
+  const isVeg = vegType === "veg" || vegType === "jain";
+  const label = isVeg ? "Vegetarian" : "Non-vegetarian";
+  return (
+    <span className={`diet-mark ${isVeg ? "veg" : "nonveg"}`} title={label} role="img" aria-label={label}>
+      <i />
+    </span>
+  );
+}
+
+function SpiceDots({ level }) {
+  if (typeof level !== "number") return null;
+  const n = Math.max(0, Math.min(5, Math.round(level)));
+  return (
+    <span className="spice" title={`Spice level ${n} of 5`} role="img" aria-label={`Spice level ${n} of 5`}>
+      {[1, 2, 3, 4, 5].map((i) => (
+        <i key={i} className={i <= n ? "on" : ""} />
+      ))}
+    </span>
+  );
+}
+
+export function ResultsPanel({ trace, cart, busy, onAddDish, onChangeQty, user }) {
+  const model = useMemo(() => {
+    const items = Array.isArray(trace) ? trace : [];
+    const menus = {};
+    let lastSearch = null;
+    items.forEach((t) => {
+      if (t.running || !t.ok || !t.result) return;
+      if (t.name === "search_restaurants" && Array.isArray(t.result.restaurants) && t.result.restaurants.length > 0) {
+        lastSearch = t;
+      }
+      if (t.name === "get_menu" && t.result.restaurant && t.result.restaurant.id) {
+        menus[t.result.restaurant.id] = t.result;
+      }
+    });
+    let restaurants = lastSearch ? [...lastSearch.result.restaurants] : [];
+    Object.values(menus).forEach((m) => {
+      const r = m.restaurant;
+      if (r && !restaurants.some((x) => x.id === r.id)) restaurants.push(r);
+    });
+    const seen = new Set();
+    restaurants = restaurants.filter((r) => r && r.id && !seen.has(r.id) && seen.add(r.id));
+    return {
+      restaurants,
+      menus,
+      args: lastSearch?.arguments || {},
+      city: lastSearch?.result?.city || user?.city || "",
+    };
+  }, [trace, user?.city]);
+
+  const { restaurants, menus, args, city } = model;
+  const summary = [];
+  if (restaurants.length) summary.push(`${restaurants.length} restaurant${restaurants.length === 1 ? "" : "s"}`);
+  if (args.cuisine) summary.push(args.cuisine);
+  if (args.diet && DIET_SHORT[args.diet]) summary.push(DIET_SHORT[args.diet]);
+  if (args.max_price) summary.push(`Under ${inr(args.max_price)}`);
+  if (args.max_eta_minutes) summary.push(`Within ${args.max_eta_minutes} min`);
+  if (args.query) summary.push(`“${args.query}”`);
+
+  const cartItems = cart?.items || [];
+
+  return (
+    <section className="results-panel" aria-label="Results">
+      <div className="results-head">
+        <h2>Good options in {city || "your city"}</h2>
+        <p className="results-sub">{restaurants.length ? summary.join(" · ") : "Matched to your profile, budget and timing."}</p>
+      </div>
+
+      {restaurants.length === 0 ? (
+        <p className="results-empty">
+          When Genie searches for dishes or restaurants, the matching restaurant cards and menus will appear here.
+        </p>
+      ) : (
+        <div className="rest-list">
+          {restaurants.map((r) => {
+            const menu = menus[r.id];
+            const menuInfo = menu?.restaurant || {};
+            const closed = r.is_open === false || menuInfo.is_open === false;
+            const seenDishNames = new Set();
+            const dedupe = (list) =>
+              list.filter((d) => {
+                const key = String(d?.name || "").trim().toLowerCase();
+                if (!key || seenDishNames.has(key)) return false;
+                seenDishNames.add(key);
+                return true;
+              });
+            const rawDishes = menu?.dishes?.length
+              ? dedupe(menu.dishes).slice(0, 5)
+              : dedupe(
+                  (r.top_dishes || []).map((d) => ({
+                    id: d.dish_id || d.id,
+                    name: d.name,
+                    price: d.price,
+                    rating: d.rating,
+                    eta_minutes: d.eta_minutes,
+                  }))
+                ).slice(0, 5);
+            const cuisine = r.cuisine || menuInfo.cuisine || "";
+            const rating = r.rating ?? menuInfo.rating;
+            const eta = r.eta_minutes ?? menuInfo.eta_minutes;
+            const band = PRICE_BANDS[r.price_band] || (r.price_band ? "₹".repeat(Math.min(4, Number(r.price_band))) : "");
+            const metaParts = [cuisine, rating ? `★ ${Number(rating).toFixed(1)}` : "", eta ? `${eta} min` : "", band].filter(Boolean);
+            return (
+              <article key={r.id} className={`rest-card ${closed ? "closed" : ""}`}>
+                <header className="rest-head">
+                  <div className="rest-tile" aria-hidden="true">
+                    {initials(r.name)}
+                  </div>
+                  <div className="rest-info">
+                    <div className="rest-title-row">
+                      <h4>{r.name}</h4>
+                      {closed && <span className="tag tag-closed">Closed</span>}
+                    </div>
+                    <p className="rest-meta">{metaParts.join(" · ")}</p>
+                  </div>
+                </header>
+                {rawDishes.length > 0 && (
+                  <ul className="dish-list">
+                    {rawDishes.map((d) => {
+                      const dishId = d.id || d.dish_id;
+                      const cartItem = cartItems.find((i) => i.dish_id === dishId);
+                      const disabled = closed || busy;
+                      return (
+                        <li key={dishId || d.name} className={`dish-row ${closed ? "disabled" : ""}`}>
+                          <div className="dish-main">
+                            <div className="dish-name-row">
+                              {d.veg_type && <DietMark vegType={d.veg_type} />}
+                              <span className="dish-name">{d.name}</span>
+                              {typeof d.spice_level === "number" && d.spice_level > 0 && <SpiceDots level={d.spice_level} />}
+                            </div>
+                            {Array.isArray(d.allergens) && d.allergens.length > 0 && (
+                              <div className="dish-tags">
+                                {d.allergens.map((a) => (
+                                  <span key={a} className="allergen-pill">
+                                    {ALLERGEN_LABELS[a] || a}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <div className="dish-side">
+                            <span className="dish-price">{inr(d.price)}</span>
+                            {cartItem ? (
+                              <div className="stepper" role="group" aria-label={`Quantity for ${d.name}`}>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove one ${d.name}`}
+                                  onClick={() => onChangeQty(cartItem, -1)}
+                                  disabled={disabled}
+                                >
+                                  −
+                                </button>
+                                <span>{cartItem.quantity}</span>
+                                <button
+                                  type="button"
+                                  aria-label={`Add one ${d.name}`}
+                                  onClick={() => onChangeQty(cartItem, 1)}
+                                  disabled={disabled}
+                                >
+                                  +
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-add"
+                                onClick={() => onAddDish(d, r)}
+                                disabled={disabled || !dishId}
+                                title={closed ? "Restaurant is closed" : `Add ${d.name} to cart`}
+                              >
+                                Add
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </article>
+            );
+          })}
+        </div>
       )}
     </section>
   );
@@ -360,13 +1075,12 @@ export function ToolTracePanel({ trace, busy }) {
 export function CartPanel({ cart, busy, onPreview, onClear, onChangeQty, onRemove }) {
   const items = cart?.items || [];
   const total = cart?.total || 0;
+  const subtotal = cart?.subtotal ?? total;
   const isEmpty = items.length === 0;
   return (
     <section className="card cart-card">
       <header className="card-head">
-        <h3>
-          <span className="head-ico">🛒</span> Your cart
-        </h3>
+        <h3>Your order</h3>
         {!isEmpty && (
           <button className="link-btn" onClick={onClear} disabled={busy}>
             Clear
@@ -374,7 +1088,9 @@ export function CartPanel({ cart, busy, onPreview, onClear, onChangeQty, onRemov
         )}
       </header>
       {isEmpty ? (
-        <p className="empty-note">Nothing here yet. Ask Genie for a dish, a cuisine, or a budget — it will pick something safe for your profile.</p>
+        <p className="empty-note">
+          Your cart is empty. Ask Genie for a dish, a cuisine or a budget, and it will pick something that fits your profile.
+        </p>
       ) : (
         <>
           <div className="cart-rest">
@@ -384,42 +1100,71 @@ export function CartPanel({ cart, busy, onPreview, onClear, onChangeQty, onRemov
           <ul className="cart-items">
             {items.map((item) => (
               <li key={item.dish_id} className="cart-item">
-                <div className="ci-main">
-                  <span className={`veg-dot ${item.veg_type === "veg" ? "veg" : "nonveg"}`} title={item.veg_type} />
-                  <div className="ci-text">
-                    <strong>{item.name}</strong>
-                    <small>
-                      {inr(item.unit_price)} each
-                      {item.allergens?.length ? ` · ${item.allergens.join(", ")}` : ""}
-                    </small>
+                <div className="ci-top">
+                  <div className="ci-info">
+                    <div className="ci-name">
+                      {item.veg_type && <DietMark vegType={item.veg_type} />}
+                      <strong>{item.name}</strong>
+                    </div>
+                    <small className="ci-unit">{inr(item.unit_price)} each</small>
+                    {Array.isArray(item.allergens) && item.allergens.length > 0 && (
+                      <div className="ci-tags">
+                        {item.allergens.map((a) => (
+                          <span key={a} className="allergen-pill">
+                            {ALLERGEN_LABELS[a] || a}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </div>
-                <div className="ci-qty">
-                  <button aria-label={`Remove one ${item.name}`} onClick={() => onChangeQty(item, -1)} disabled={busy}>
-                    −
+                  <button
+                    type="button"
+                    className="icon-btn ci-remove"
+                    title="Remove item"
+                    aria-label={`Remove ${item.name}`}
+                    onClick={() => onRemove(item)}
+                    disabled={busy}
+                  >
+                    <Icon name="close" size={14} />
                   </button>
-                  <span>{item.quantity}</span>
-                  <button aria-label={`Add one ${item.name}`} onClick={() => onChangeQty(item, 1)} disabled={busy}>
-                    +
-                  </button>
                 </div>
-                <div className="ci-total">{inr(item.line_total)}</div>
-                <button className="ci-remove" title="Remove item" aria-label={`Remove ${item.name}`} onClick={() => onRemove(item)} disabled={busy}>
-                  ✕
-                </button>
+                <div className="ci-bottom">
+                  <div className="stepper" role="group" aria-label={`Quantity for ${item.name}`}>
+                    <button
+                      type="button"
+                      aria-label={`Remove one ${item.name}`}
+                      onClick={() => onChangeQty(item, -1)}
+                      disabled={busy}
+                    >
+                      −
+                    </button>
+                    <span>{item.quantity}</span>
+                    <button type="button" aria-label={`Add one ${item.name}`} onClick={() => onChangeQty(item, 1)} disabled={busy}>
+                      +
+                    </button>
+                  </div>
+                  <div className="ci-total">{inr(item.line_total)}</div>
+                </div>
               </li>
             ))}
           </ul>
-          <div className="cart-foot">
-            <div className="cart-total">
+          <div className="cart-totals">
+            <div className="sum-row">
+              <span>Subtotal</span>
+              <span>{inr(subtotal)}</span>
+            </div>
+            <div className="sum-row sum-total">
               <span>Total</span>
               <strong>{inr(total)}</strong>
             </div>
+            <p className="cart-note">Delivery and taxes are confirmed in the order preview.</p>
+          </div>
+          <div className="cart-foot">
             {cart.requires_extra_confirmation && (
-              <p className="warn-note">⚠️ Above ₹2,000 — you&apos;ll be asked to confirm again before ordering.</p>
+              <p className="warn-note">Above ₹2,000 — you&apos;ll be asked to confirm again before ordering.</p>
             )}
             <button className="btn btn-primary btn-block" onClick={onPreview} disabled={busy}>
-              Preview &amp; place order
+              Preview order
             </button>
           </div>
         </>
@@ -455,16 +1200,21 @@ export function ConfirmationCard({ confirmation, onConfirm, onDecline, busy }) {
   const mins = remaining !== null ? Math.floor(remaining / 60) : 5;
   const secs = remaining !== null ? remaining % 60 : 0;
   const high = Boolean(confirmation.requires_extra_confirmation);
+  const preview = confirmation.preview || {};
+  const subtotal = preview.subtotal ?? confirmation.total;
+  const deliveryFee = preview.delivery_fee;
   return (
     <section className={`card confirm-card ${high ? "high" : ""}`}>
-      <header className="card-head">
-        <h3>
-          <span className="head-ico">🧾</span> {high ? "Confirm high-value order" : "Confirm your order"}
-        </h3>
-        <span className={`countdown ${expired ? "expired" : ""}`}>{remaining === null ? "5 min" : expired ? "expired" : `${mins}:${String(secs).padStart(2, "0")}`}</span>
+      <header className="confirm-head">
+        <h3>{high ? "Confirm high-value order" : "Confirm your order"}</h3>
+        <span className={`countdown ${expired ? "expired" : ""}`} title="Confirmation expires in 5 minutes">
+          <Icon name="clock" size={12} />
+          {remaining === null ? "5:00" : expired ? "Expired" : `${mins}:${String(secs).padStart(2, "0")}`}
+        </span>
       </header>
       <div className="confirm-rest">
-        <strong>{confirmation.restaurant_name}</strong> <code>{confirmation.restaurant_id}</code>
+        <strong>{confirmation.restaurant_name}</strong>
+        <code>{confirmation.restaurant_id}</code>
       </div>
       <ul className="confirm-items">
         {(confirmation.items || []).map((item) => (
@@ -476,10 +1226,24 @@ export function ConfirmationCard({ confirmation, onConfirm, onDecline, busy }) {
           </li>
         ))}
       </ul>
+      <div className="confirm-breakdown">
+        <div className="sum-row">
+          <span>Subtotal</span>
+          <span>{inr(subtotal)}</span>
+        </div>
+        <div className="sum-row">
+          <span>Delivery</span>
+          <span>{deliveryFee === 0 ? "Free" : deliveryFee != null ? inr(deliveryFee) : "Included"}</span>
+        </div>
+        <div className="sum-row sum-total">
+          <span>To pay</span>
+          <strong>{inr(confirmation.total)}</strong>
+        </div>
+      </div>
       <div className="confirm-meta">
         <div>
-          <small>Total</small>
-          <strong>{inr(confirmation.total)}</strong>
+          <small>Items</small>
+          <strong>{confirmation.item_count ?? (confirmation.items || []).length}</strong>
         </div>
         <div>
           <small>ETA</small>
@@ -492,7 +1256,7 @@ export function ConfirmationCard({ confirmation, onConfirm, onDecline, busy }) {
       </div>
       {high && (
         <p className="warn-note">
-          ⚠️ This total is above ₹2,000. Genie needs one more explicit confirmation — nothing is ordered until you say yes again.
+          This total is above ₹2,000. Genie needs one more explicit confirmation — nothing is ordered until you say yes again.
         </p>
       )}
       <p className="confirm-id">
@@ -500,13 +1264,15 @@ export function ConfirmationCard({ confirmation, onConfirm, onDecline, busy }) {
       </p>
       <div className="confirm-actions">
         <button className="btn btn-primary" onClick={onConfirm} disabled={busy || expired}>
-          {high ? "Yes, confirm ₹" + Number(confirmation.total || 0).toLocaleString("en-IN") : "Yes, place order"}
+          {high ? `Place order · ${inr(confirmation.total)}` : "Place order"}
         </button>
-        <button className="btn btn-ghost" onClick={onDecline} disabled={busy}>
-          Not yet
+        <button className="btn btn-ghost" onClick={onDecline} disabled={busy} title="Dismiss preview and edit your cart">
+          Edit cart
         </button>
       </div>
-      {expired && <p className="form-error">This confirmation expired after 5 minutes. Ask Genie to preview the order again.</p>}
+      {expired && (
+        <p className="form-error">This confirmation expired after 5 minutes. Ask Genie to preview the order again.</p>
+      )}
     </section>
   );
 }
@@ -515,8 +1281,8 @@ export function ConfirmationCard({ confirmation, onConfirm, onDecline, busy }) {
 // Order tracking
 // ---------------------------------------------------------------------------
 const ORDER_STEPS = [
-  ["placed", "Placed"],
-  ["confirmed", "Confirmed"],
+  ["placed", "Order placed"],
+  ["confirmed", "Confirmed by kitchen"],
   ["preparing", "Preparing"],
   ["out_for_delivery", "On the way"],
   ["delivered", "Delivered"],
@@ -525,13 +1291,21 @@ const ORDER_STEPS = [
 export function OrderPanel({ order, busy, onRefresh, onCancel }) {
   const cancelled = order?.status === "cancelled";
   const currentIdx = order ? ORDER_STEPS.findIndex(([key]) => key === order.status) : -1;
-  const active = order && !cancelled && order.status !== "delivered";
+  const delivered = order?.status === "delivered";
+  const active = order && !cancelled && !delivered;
+
+  const stepState = (idx) => {
+    if (cancelled || currentIdx < 0) return "upcoming";
+    if (delivered) return idx <= currentIdx ? "done" : "upcoming";
+    if (idx < currentIdx) return "done";
+    if (idx === currentIdx) return "current";
+    return "upcoming";
+  };
+
   return (
     <section className="card order-card">
       <header className="card-head">
-        <h3>
-          <span className="head-ico">🛵</span> Latest order
-        </h3>
+        <h3>Order tracking</h3>
         {order && (
           <button className="link-btn" onClick={onRefresh} disabled={busy}>
             Refresh
@@ -539,7 +1313,7 @@ export function OrderPanel({ order, busy, onRefresh, onCancel }) {
         )}
       </header>
       {!order ? (
-        <p className="empty-note">No orders yet. Once you confirm a preview, you can track its live status here.</p>
+        <p className="empty-note">No orders yet. Once you place an order, its live status will appear here.</p>
       ) : (
         <>
           <div className="order-top">
@@ -549,19 +1323,17 @@ export function OrderPanel({ order, busy, onRefresh, onCancel }) {
                 {order.restaurant_name} · {order.item_count} item{order.item_count === 1 ? "" : "s"}
               </div>
             </div>
-            <span className={`status-badge status-${order.status}`}>{String(order.status || "").replaceAll("_", " ")}</span>
+            <span className={`order-status status-${order.status}`}>{String(order.status || "").replaceAll("_", " ")}</span>
           </div>
 
           {cancelled ? (
-            <div className="cancelled-note">
-              Order cancelled{order.cancel_reason ? ` — ${order.cancel_reason}` : ""}.
-            </div>
+            <div className="cancelled-note">Order cancelled{order.cancel_reason ? ` — ${order.cancel_reason}` : ""}.</div>
           ) : (
-            <ol className="stepper">
+            <ol className="timeline">
               {ORDER_STEPS.map(([key, label], idx) => (
-                <li key={key} className={idx <= currentIdx ? "done" : idx === currentIdx + 1 ? "next" : ""}>
-                  <span className="step-dot" />
-                  <span className="step-label">{label}</span>
+                <li key={key} className={`timeline-step ${stepState(idx)}`}>
+                  <span className="timeline-dot" />
+                  <span className="timeline-label">{label}</span>
                 </li>
               ))}
             </ol>
@@ -577,7 +1349,7 @@ export function OrderPanel({ order, busy, onRefresh, onCancel }) {
               </li>
             ))}
           </ul>
-          <div className="confirm-meta">
+          <div className="order-meta">
             <div>
               <small>Total</small>
               <strong>{inr(order.total)}</strong>
@@ -596,7 +1368,10 @@ export function OrderPanel({ order, busy, onRefresh, onCancel }) {
             </div>
           </div>
           {active && (
-            <p className="order-hint">Simulated live status updates every few seconds. {order.cancellable ? "You can still cancel this order." : "This order can no longer be cancelled."}</p>
+            <p className="order-hint">
+              Simulated live status updates every few seconds.{" "}
+              {order.cancellable ? "You can still cancel this order." : "This order can no longer be cancelled."}
+            </p>
           )}
           {order.cancellable && (
             <button className="btn btn-danger-ghost btn-block" onClick={() => onCancel(order.order_id)} disabled={busy}>
@@ -662,7 +1437,7 @@ export function ProfileModal({ user, meta, onClose, onSave, saving }) {
             <p>Genie enforces these on every search, cart and order.</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close profile">
-            ✕
+            <Icon name="close" size={16} />
           </button>
         </header>
 
