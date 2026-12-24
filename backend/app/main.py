@@ -157,6 +157,7 @@ def _sse(event: str, data: Any) -> str:
 # ---------------------------------------------------------------------------
 # Health & metadata
 # ---------------------------------------------------------------------------
+@app.get("/health")
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     seed = get_seed()
@@ -182,10 +183,9 @@ async def meta() -> dict[str, Any]:
     return {
         "cities": seed.cities,
         "cuisines": seed.cuisines,
-        "diets": ["any", "veg", "jain", "nonveg"],
+        "diets": ["any", "veg", "jain", "eggetarian", "nonveg"],
         "allergens": ["peanut", "tree_nut", "dairy", "gluten", "soy", "egg", "shellfish"],
         "high_value_limit": HIGH_VALUE_LIMIT,
-        "eval_token": EVAL_TOKEN,
         "engine": "openai" if OPENAI_API_KEY else "local",
     }
 
@@ -240,6 +240,14 @@ async def guest(body: GuestRequest | None = None) -> AuthResponse:
     if body.name:
         user = update_user(user.id, name=body.name.strip()[:120] or user.name) or user
     return _auth_response(user)
+
+
+@app.post("/api/eval/token")
+async def flat_eval_token(body: ProfileIn | None = None) -> dict[str, str]:
+    """Mint a bearer token for a fresh eval user from flat profile JSON."""
+    user = create_eval_user(body or ProfileIn())
+    token = create_access_token(user.id, email=user.email)
+    return {"token": token}
 
 
 @app.post("/api/auth/eval-token", response_model=AuthResponse)

@@ -42,6 +42,7 @@ CUISINES = [
 DIET_LABELS = {
     "veg": "vegetarian",
     "jain": "Jain",
+    "eggetarian": "eggetarian",
     "nonveg": "non-vegetarian",
     "any": "any diet",
 }
@@ -151,6 +152,8 @@ def diet_matches(dish: dict[str, Any], diet: str | None) -> bool:
         return True
     if diet == "veg":
         return dish.get("veg_type") == "veg"
+    if diet == "eggetarian":
+        return dish.get("veg_type") in ("veg", "egg")
     if diet == "jain":
         return bool(dish.get("jain_friendly")) and dish.get("veg_type") == "veg"
     return True
@@ -161,6 +164,8 @@ def dish_conflicts(dish: dict[str, Any], diet: str | None, allergens: Iterable[s
     diet = (diet or "any").lower()
     if diet == "veg" and dish.get("veg_type") != "veg":
         reasons.append(f"not vegetarian ({dish.get('veg_type')})")
+    if diet == "eggetarian" and dish.get("veg_type") not in ("veg", "egg"):
+        reasons.append(f"not eggetarian ({dish.get('veg_type')})")
     if diet == "jain":
         if dish.get("veg_type") != "veg":
             reasons.append(f"not vegetarian ({dish.get('veg_type')})")
@@ -189,15 +194,16 @@ def _effective_constraints(
 ) -> tuple[str, list[str]]:
     """Merge explicit filters with the user's saved profile. Profile is always enforced."""
     pd = (profile_diet or "any").lower()
+    req = (diet or "any").lower()
     eff_allergens = validate_allergens(list(profile_allergens or []) + list(allergens or []))
-    if pd == "jain":
+    if pd == "jain" or req == "jain":
         eff_diet = "jain"
-    elif pd == "veg":
+    elif pd == "veg" or req == "veg":
         eff_diet = "veg"
+    elif pd == "eggetarian" or req == "eggetarian":
+        eff_diet = "eggetarian"
     else:
-        eff_diet = (diet or "any").lower()
-        if eff_diet == "jain":
-            eff_diet = "jain"
+        eff_diet = req
     return eff_diet, eff_allergens
 
 

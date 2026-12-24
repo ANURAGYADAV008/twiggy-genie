@@ -1193,19 +1193,18 @@ def test_openai_engine_streams_tool_call_loop(monkeypatch, seed):
     assert all(r["city"] == "Pune" for r in tool_result["restaurants"])
 
 
-def test_openai_engine_failure_before_output_falls_back_to_local(monkeypatch, seed):
+def test_openai_engine_failure_before_output_reports_error(monkeypatch, seed):
     agent_mod, fake = _patch_openai(monkeypatch, [RuntimeError("invalid api key")])
     user = make_user(city="Bengaluru", diet="any")
 
     events, text = asyncio.run(agent_mod.collect_agent_events(user, "something nice", {}))
-    statuses = [d for n, d in events if n == "status"]
-    assert statuses and statuses[0]["engine"] == "local-fallback"
-    assert "OpenAI unavailable (RuntimeError)" in statuses[0]["message"]
+    names = [n for n, _ in events]
+    assert "error" in names and "status" not in names
+    error_msg = next(d for n, d in events if n == "error")["message"]
+    assert "RuntimeError: invalid api key" in error_msg
     done = next(d for n, d in events if n == "done")
-    assert done["engine"] == "local-fallback"
-    assert text and "?" in text
-    assert done["pending"] and done["pending"].get("type") == "clarify"
-    assert done["tool_calls"] == [] and done["llm_calls"] == []
+    assert done["engine"] == "openai-error"
+    assert "error while talking to OpenAI" in text
     assert len(fake.completions.requests) == 1
 
 
@@ -1277,3 +1276,63 @@ def test_openai_engine_respects_step_limit(monkeypatch, seed):
     assert len(done["tool_calls"]) == 6
     assert "step limit" in text
     assert all(s.closed for s in responses)
+
+
+
+def test_health_alias_matches_api_health(client):
+    r1 = client.get("/health")
+    r2 = client.get("/api/health")
+    assert r1.status_code == 200 and r2.status_code == 200
+    d1, d2 = r1.json(), r2.json()
+    d1.pop("time", None)
+    d2.pop("time", None)
+    assert d1 == d2
+
+
+def test_api_meta_hides_eval_token_and_includes_eggetarian(client):
+    res = client.get("/api/meta")
+    assert res.status_code == 200
+    data = res.json()
+    assert "eval_token" not in data
+    assert "eggetarian" in data["diets"]
+
+
+def test_eggetarian_diet_allows_veg_and_egg_blocks_nonveg(seed):
+    from app import filters as flt
+
+    veg_dish = {"veg_type": "veg", "allergens": []}
+    egg_dish = {"veg_type": "egg", "allergens": ["egg"]}
+    meat_dish = {"veg_type": "nonveg", "allergens": []}
+
+    assert flt.diet_matches(veg_dish, "eggetarian") is True
+    assert flt.diet_matches(egg_dish, "eggetarian") is True
+    assert flt.diet_matches(meat_dish, "eggetarian") is False
+    assert flt.dish_conflicts(meat_dish, "eggetarian", [])
+
+
+def test_flat_eval_token_creates_user_and_works_on_mcp(client, seed):
+    res = client.post(
+        "/api/eval/token",
+        json={"diet": "eggetarian", "allergens": ["peanut"], "city": "Mumbai", "budget": 500},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert list(body.keys()) == ["token"]
+    tok = body["token"]
+
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {tok}"})
+    assert me.status_code == 200
+    assert me.json()["diet"] == "eggetarian"
+    assert me.json()["city"] == "Mumbai"
+
+    mcp_res = client.post(
+        "/mcp",
+        headers={"Authorization": f"Bearer {tok}", "Accept": "application/json, text/event-stream"},
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "view_cart", "arguments": {}},
+        },
+    )
+    assert mcp_res.status_code == 200

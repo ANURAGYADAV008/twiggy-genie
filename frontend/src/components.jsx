@@ -768,6 +768,7 @@ export function MessageBubble({ message, onConfirm, onDecline }) {
           </div>
         )}
       </div>
+      {(message.trace || []).length > 0 && <ToolTracePanel trace={message.trace} busy={message.streaming} />}
       {message.error && <div className="msg-error">{message.error}</div>}
       {message.status && <div className="msg-status">{message.status}</div>}
       {!message.streaming && message.engine && (
@@ -821,45 +822,211 @@ function formatMs(ms) {
 
 export function ToolTracePanel({ trace, busy }) {
   const items = trace || [];
+  const [listOpen, setListOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const trackRef = useRef(null);
   const totalMs = items.reduce((sum, t) => sum + (Number(t.duration_ms) || 0), 0);
   const live = Boolean(busy) || items.some((t) => t.running);
+
+  useEffect(() => {
+    if (activeIdx >= items.length && items.length > 0) {
+      setActiveIdx(items.length - 1);
+    }
+  }, [items.length, activeIdx]);
+
+  if (items.length === 0) return null;
+
+  const goTo = (idx) => {
+    if (!items.length) return;
+    const next = items.length >= 3 ? (idx + items.length) % items.length : Math.max(0, Math.min(items.length - 1, idx));
+    setActiveIdx(next);
+    const track = trackRef.current;
+    const slide = track?.children?.[next];
+    if (slide && track) {
+      track.scrollTo({ left: slide.offsetLeft - track.offsetLeft, behavior: "smooth" });
+    }
+  };
+
+  const openToolDetail = (idx) => {
+    setDetailOpen(true);
+    setActiveIdx(idx);
+    requestAnimationFrame(() => {
+      const track = trackRef.current;
+      const slide = track?.children?.[idx];
+      if (slide && track) {
+        track.scrollTo({ left: slide.offsetLeft - track.offsetLeft, behavior: "auto" });
+      }
+    });
+  };
+
+  const onTrackScroll = () => {
+    const track = trackRef.current;
+    if (!track || !track.clientWidth) return;
+    const idx = Math.round(track.scrollLeft / track.clientWidth);
+    if (idx !== activeIdx && idx >= 0 && idx < items.length) setActiveIdx(idx);
+  };
+
   return (
-    <section className="trace-panel" aria-label="Tool trace">
-      <header className="trace-head">
-        <span className="trace-title">Tool trace</span>
-        <span className="trace-meta">
-          {live && <i className="live-dot" />}
-          {items.length} step{items.length === 1 ? "" : "s"}
-          {totalMs > 0 ? ` · ${(totalMs / 1000).toFixed(2)}s` : ""}
+    <section className={`trace-card ${listOpen ? "open" : ""}`} aria-label="Tool trace">
+      <button
+        type="button"
+        className="trace-toggle"
+        onClick={() => {
+          setListOpen((v) => {
+            if (v) setDetailOpen(false);
+            return !v;
+          });
+        }}
+        aria-expanded={listOpen}
+      >
+        <span className="trace-toggle-left">
+          <span className="trace-prompt-icon" aria-hidden="true">&gt;_</span>
+          <span className="trace-title">tool trace</span>
+          <span className="trace-meta">
+            {live && <i className="live-dot" />}
+            {items.length} step{items.length === 1 ? "" : "s"}
+            {totalMs > 0 ? ` · ${(totalMs / 1000).toFixed(2)}s` : ""}
+          </span>
         </span>
-      </header>
-      {items.length === 0 ? (
-        <p className="trace-empty">No tool calls yet. Searches, menus, cart and order steps appear here as Genie works.</p>
-      ) : (
-        <ol className="trace-list">
-          {items.map((t) => {
+        <span className="trace-toggle-right">
+          <span className="trace-hint">{listOpen ? "Hide" : "Show tools"}</span>
+          <Icon name="chevronDown" size={14} className={`trace-chev ${listOpen ? "up" : ""}`} />
+        </span>
+      </button>
+
+      {listOpen && (
+        <div className="trace-compact">
+          {items.map((t, idx) => {
             const state = t.running ? "running" : t.ok ? "ok" : "fail";
+            const selected = detailOpen && activeIdx === idx;
             return (
-              <li key={t.id || `${t.name}-${t.step}`} className={`trace-item ${state}`}>
-                <div className="trace-line">
-                  <span className="trace-dot" />
-                  <code className="trace-name">{t.name}</code>
-                  <span className="trace-args">{compactArgs(t.arguments)}</span>
-                  <span className="trace-time">{t.running ? "…" : formatMs(t.duration_ms)}</span>
-                </div>
-                {!t.running && (
-                  <div className="trace-summary">{t.ok ? t.summary : `${t.error || "Error"}: ${t.summary || ""}`}</div>
-                )}
-                {t.arguments && Object.keys(t.arguments).length > 0 && (
-                  <details className="trace-details">
-                    <summary>args</summary>
-                    <pre>{JSON.stringify(t.arguments, null, 2)}</pre>
-                  </details>
-                )}
-              </li>
+              <button
+                key={t.id || `${t.name}-${t.step}-${idx}`}
+                type="button"
+                className={`trace-compact-row trace-compact-btn ${state} ${selected ? "selected" : ""}`}
+                onClick={() => (selected ? setDetailOpen(false) : openToolDetail(idx))}
+                aria-expanded={selected}
+              >
+                <code className="trace-compact-cmd">
+                  &gt; {t.name}({compactArgs(t.arguments)})
+                </code>
+                <span className="trace-compact-status">
+                  {t.running ? "…" : t.ok ? "✓" : "✕"}
+                </span>
+              </button>
             );
           })}
-        </ol>
+        </div>
+      )}
+
+      {listOpen && detailOpen && (
+        <div className="trace-carousel" role="region" aria-roledescription="carousel" aria-label="Tool call details">
+          <div className="trace-carousel-bar">
+            <span className="trace-slide-count">
+              Tool {activeIdx + 1} of {items.length}
+            </span>
+            <div className="trace-carousel-controls">
+              <button
+                type="button"
+                className="trace-nav-btn"
+                onClick={() => goTo(activeIdx - 1)}
+                disabled={items.length < 3 && activeIdx === 0}
+                aria-label="Previous tool"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                className="trace-nav-btn"
+                onClick={() => goTo(activeIdx + 1)}
+                disabled={items.length < 3 && activeIdx === items.length - 1}
+                aria-label="Next tool"
+              >
+                ›
+              </button>
+              <button
+                type="button"
+                className="trace-nav-btn"
+                onClick={() => setDetailOpen(false)}
+                aria-label="Close tool details"
+                title="Close details"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={trackRef}
+            className="trace-carousel-track"
+            tabIndex={0}
+            role="group"
+            aria-label="Tool slides"
+            onScroll={onTrackScroll}
+          >
+            {items.map((t, idx) => {
+              const state = t.running ? "running" : t.ok ? "ok" : "fail";
+              return (
+                <article
+                  key={t.id || `${t.name}-${t.step}-${idx}`}
+                  className={`trace-slide ${state}`}
+                  role="group"
+                  aria-roledescription="slide"
+                  aria-label={`${idx + 1} of ${items.length}`}
+                >
+                  <header className="trace-slide-head">
+                    <div className="trace-slide-title">
+                      <span className={`trace-dot ${state}`} />
+                      <code>{t.name}</code>
+                    </div>
+                    <div className="trace-slide-badges">
+                      <span className={`trace-badge ${state}`}>
+                        {t.running ? "Running" : t.ok ? "✓ OK" : `✕ ${t.error || "Failed"}`}
+                      </span>
+                      <span className="trace-time">{t.running ? "…" : formatMs(t.duration_ms)}</span>
+                    </div>
+                  </header>
+
+                  {!t.running && t.summary && (
+                    <div className="trace-slide-section">
+                      <span className="trace-label">Result</span>
+                      <p className="trace-summary-box">{t.summary}</p>
+                    </div>
+                  )}
+
+                  <div className="trace-slide-section">
+                    <span className="trace-label">Arguments</span>
+                    <pre className="trace-json">
+                      {t.arguments && Object.keys(t.arguments).length > 0
+                        ? JSON.stringify(t.arguments, null, 2)
+                        : "{}"}
+                    </pre>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          <p className="sr-only" role="status" aria-live="polite">
+            Showing tool {activeIdx + 1} of {items.length}: {items[activeIdx]?.name}
+          </p>
+
+          {items.length > 1 && (
+            <nav className="trace-markers" aria-label="Choose a tool slide">
+              {items.map((t, idx) => (
+                <button
+                  key={t.id || idx}
+                  type="button"
+                  className="trace-marker-dot"
+                  aria-label={`Go to tool ${idx + 1}: ${t.name}`}
+                  aria-current={idx === activeIdx ? "true" : "false"}
+                  onClick={() => goTo(idx)}
+                />
+              ))}
+            </nav>
+          )}
+        </div>
       )}
     </section>
   );
@@ -903,6 +1070,7 @@ function SpiceDots({ level }) {
 }
 
 export function ResultsPanel({ trace, cart, busy, onAddDish, onChangeQty, user }) {
+  const [filter, setFilter] = useState("all");
   const model = useMemo(() => {
     const items = Array.isArray(trace) ? trace : [];
     const menus = {};
@@ -944,9 +1112,29 @@ export function ResultsPanel({ trace, cart, busy, onAddDish, onChangeQty, user }
 
   return (
     <section className="results-panel" aria-label="Results">
-      <div className="results-head">
-        <h2>Good options in {city || "your city"}</h2>
-        <p className="results-sub">{restaurants.length ? summary.join(" · ") : "Matched to your profile, budget and timing."}</p>
+      <div className="results-head-row">
+        <div className="results-head">
+          <span className="eyebrow">RECOMMENDED FOR YOU · {city ? city.toUpperCase() : "NEARBY"}</span>
+          <h2>Tonight&apos;s shortlist</h2>
+          <p className="results-sub">{restaurants.length ? summary.join(" · ") : "Matched to your profile, budget and timing."}</p>
+        </div>
+        <div className="filter-pills" role="group" aria-label="Filter dishes">
+          {[
+            ["all", "All"],
+            ["veg", "Veg Only"],
+            ["under300", "Under ₹300"],
+            ["quick", "Delivery < 35m"],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={`filter-pill ${filter === key ? "active" : ""}`}
+              onClick={() => setFilter(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {restaurants.length === 0 ? (
@@ -967,8 +1155,14 @@ export function ResultsPanel({ trace, cart, busy, onAddDish, onChangeQty, user }
                 seenDishNames.add(key);
                 return true;
               });
-            const rawDishes = menu?.dishes?.length
-              ? dedupe(menu.dishes).slice(0, 5)
+            const filterDish = (d) => {
+              if (filter === "veg") return d.veg_type === "veg" || d.veg_type === "jain";
+              if (filter === "under300") return Number(d.price || 0) <= 300;
+              if (filter === "quick") return Number(d.eta_minutes || eta || 99) <= 35;
+              return true;
+            };
+            const rawDishes = (menu?.dishes?.length
+              ? dedupe(menu.dishes)
               : dedupe(
                   (r.top_dishes || []).map((d) => ({
                     id: d.dish_id || d.id,
@@ -976,8 +1170,12 @@ export function ResultsPanel({ trace, cart, busy, onAddDish, onChangeQty, user }
                     price: d.price,
                     rating: d.rating,
                     eta_minutes: d.eta_minutes,
+                    veg_type: d.veg_type,
+                    spice_level: d.spice_level,
+                    allergens: d.allergens,
                   }))
-                ).slice(0, 5);
+                )
+            ).filter(filterDish).slice(0, 5);
             const cuisine = r.cuisine || menuInfo.cuisine || "";
             const rating = r.rating ?? menuInfo.rating;
             const eta = r.eta_minutes ?? menuInfo.eta_minutes;
@@ -1072,7 +1270,7 @@ export function ResultsPanel({ trace, cart, busy, onAddDish, onChangeQty, user }
 // ---------------------------------------------------------------------------
 // Cart
 // ---------------------------------------------------------------------------
-export function CartPanel({ cart, busy, onPreview, onClear, onChangeQty, onRemove }) {
+export function CartPanel({ cart, busy, hasConfirmation, onPreview, onClear, onChangeQty, onRemove }) {
   const items = cart?.items || [];
   const total = cart?.total || 0;
   const subtotal = cart?.subtotal ?? total;
@@ -1080,7 +1278,10 @@ export function CartPanel({ cart, busy, onPreview, onClear, onChangeQty, onRemov
   return (
     <section className="card cart-card">
       <header className="card-head">
-        <h3>Your order</h3>
+        <div>
+          <span className="eyebrow">YOUR CART</span>
+          <h3 className="serif-title">Order summary</h3>
+        </div>
         {!isEmpty && (
           <button className="link-btn" onClick={onClear} disabled={busy}>
             Clear
@@ -1164,7 +1365,7 @@ export function CartPanel({ cart, busy, onPreview, onClear, onChangeQty, onRemov
               <p className="warn-note">Above ₹2,000 — you&apos;ll be asked to confirm again before ordering.</p>
             )}
             <button className="btn btn-primary btn-block" onClick={onPreview} disabled={busy}>
-              Preview order
+              {hasConfirmation ? `Place order · ${inr(total)} →` : `Preview order · ${inr(total)}`}
             </button>
           </div>
         </>

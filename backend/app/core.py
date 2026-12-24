@@ -155,6 +155,8 @@ class CommerceCore:
             eff = "jain"
         elif pd == "veg" or req == "veg":
             eff = "veg"
+        elif pd == "eggetarian" or req == "eggetarian":
+            eff = "eggetarian"
         else:
             eff = "any"
         alls = validate_allergens(list(user.allergens or []) if user else [])

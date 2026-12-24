@@ -314,6 +314,7 @@ def validate_diet(value: str | None) -> str:
     mapping = {
         "any": "any", "all": "any", "none": "any", "omnivore": "any",
         "veg": "veg", "vegetarian": "veg", "pureveg": "veg",
+        "eggetarian": "eggetarian", "egg": "eggetarian", "ovo": "eggetarian", "ovovegetarian": "eggetarian",
         "jain": "jain", "jainfood": "jain",
         "nonveg": "nonveg", "nonvegetarian": "nonveg", "meat": "nonveg", "anydiet": "any",
     }

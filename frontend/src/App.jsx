@@ -646,7 +646,8 @@ export default function App() {
     <CartPanel
       cart={cart}
       busy={cartIsBusy}
-      onPreview={() => sendMessage("preview my order")}
+      hasConfirmation={Boolean(confirmation)}
+      onPreview={() => sendMessage(confirmation ? "yes" : "preview my order")}
       onClear={() => sendMessage("clear cart")}
       onChangeQty={handleQty}
       onRemove={handleRemove}
@@ -655,12 +656,20 @@ export default function App() {
 
   const orderPanel = <OrderPanel order={order} busy={busy} onRefresh={refreshOrder} onCancel={handleCancelOrder} />;
   const cartCount = cart?.item_count || (cart?.items || []).reduce((sum, i) => sum + (i.quantity || 0), 0);
+  const firstName = String(user.name || "there").split(" ")[0];
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="topbar-inner">
-          <Logo small />
+          <div className="topbar-left">
+            <Logo small />
+            <nav className="topbar-nav hide-sm" aria-label="Primary">
+              <button type="button" className="nav-tab active" onClick={newChat}>Home</button>
+              <button type="button" className="nav-tab" onClick={() => sendMessage("recommend popular restaurants near me")} disabled={busy}>Discover</button>
+              <button type="button" className="nav-tab" onClick={() => sendMessage("track my order")} disabled={busy}>Orders</button>
+            </nav>
+          </div>
           <div className="topbar-center">
             <button
               type="button"
@@ -672,6 +681,19 @@ export default function App() {
               <span>{user.city}</span>
               <Icon name="chevronDown" size={14} />
             </button>
+            <form
+              className="topbar-search hide-sm"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const q = e.currentTarget.elements.q.value.trim();
+                if (!q || busy) return;
+                sendMessage(`search for ${q}`);
+                e.currentTarget.reset();
+              }}
+            >
+              <Icon name="search" size={14} />
+              <input name="q" type="search" placeholder="Search dishes, cuisines…" aria-label="Search dishes or cuisines" />
+            </form>
           </div>
           <div className="topbar-right">
             <span className="engine-indicator" title="Agent engine">
@@ -708,22 +730,23 @@ export default function App() {
 
       <main className="workspace">
         <section className="chat-panel" aria-label="Chat">
-          <header className="chat-head">
-            <div>
-              <h2>Twiggy Genie</h2>
-              <p>Your food assistant · {user.city}</p>
+          <header className="chat-head editorial-head">
+            <div className="editorial-head-top">
+              <span className="eyebrow">AI ASSISTANT</span>
+              <span className="live-pill">
+                <i className="live-dot" />
+                Live · {engine === "openai" ? meta?.openai_model || "GPT-4o" : "Local"}
+              </span>
             </div>
-            <div className="chat-head-actions">
-              <button type="button" className="icon-btn" onClick={newChat} disabled={busy} title="New chat" aria-label="New chat">
-                <Icon name="compose" size={17} />
-              </button>
+            <div className="editorial-greeting">
+              <h2>Good evening, {firstName}.</h2>
+              <p className="serif-italic">What shall we order tonight?</p>
             </div>
           </header>
 
           <div className="chat-scroll" ref={chatScrollRef}>
             {messages.length === 0 ? (
               <div className="welcome">
-                <h1>Hi {String(user.name || "there").split(" ")[0]}, what are you craving?</h1>
                 <p className="welcome-sub">
                   I&apos;ll find something that fits your profile — <strong>{DIET_LABELS[user.diet] || user.diet}</strong>
                   {(user.allergens || []).length > 0 ? `, avoiding ${user.allergens.map((a) => ALLERGEN_LABELS[a] || a).join(" & ")}` : ""} — in{" "}
@@ -750,8 +773,6 @@ export default function App() {
               </div>
             )}
           </div>
-
-          <ToolTracePanel trace={traceForView} busy={busy} />
 
           {notice && (
             <div className={`notice ${noticeIsError ? "notice-danger" : ""}`} role="status">

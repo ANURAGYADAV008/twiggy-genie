@@ -74,7 +74,7 @@ LATENCY_JSONL = LOG_DIR / "latency.jsonl"
 JWT_SECRET = os.getenv("JWT_SECRET", "twiggy-genie-dev-secret-change-me")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", str(60 * 24 * 7)))
-EVAL_TOKEN = os.getenv("EVAL_TOKEN", "twiggy-eval-token")
+EVAL_TOKEN = (os.getenv("EVAL_TOKEN") or "").strip()
 EVAL_USER_ID = "eval-user"
 
 OPENAI_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()

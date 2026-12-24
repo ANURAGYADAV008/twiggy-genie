@@ -126,6 +126,8 @@ def _diet_in_text(low: str) -> str | None:
     text = re.sub(r"\bnon[\s-]?veg(?:etarian)?\b", " ", low)
     if re.search(r"\bjain\b", text):
         return "jain"
+    if re.search(r"\beggetarian\b", text):
+        return "eggetarian"
     if re.search(r"\bvegetarian\b|\bveg\b", text):
         return "veg"
     return None
@@ -319,6 +321,8 @@ class LocalPlanner:
             diet = "jain"
         elif self.profile_diet == "veg" or req == "veg":
             diet = "veg"
+        elif self.profile_diet == "eggetarian" or req == "eggetarian":
+            diet = "eggetarian"
         else:
             diet = "any"
         allergens = validate_allergens(self.profile_allergens + list(req_allergens or []))
@@ -1341,6 +1345,16 @@ async def _openai_engine(
                     )
                 else:
                     result, events = runner.run(name, args)
+                if name == "preview_order" and result.get("ok") and result.get("confirmation_id"):
+                    state["pending"] = {
+                        "type": "confirm_order",
+                        "confirmation_id": result["confirmation_id"],
+                        "total": result.get("total", 0),
+                        "high_value": bool(result.get("requires_extra_confirmation")),
+                        "expires_at": result.get("expires_at"),
+                    }
+                elif name == "place_order" and result.get("ok"):
+                    state.pop("pending", None)
                 for ev in events:
                     yield ev
                 messages.append(
@@ -1464,27 +1478,12 @@ async def run_agent(
                 yield ev
             engine_used = "openai"
         except Exception as exc:  # noqa: BLE001
-            if not emitted and meter.steps == 0:
-                yield (
-                    "status",
-                    {
-                        "message": f"OpenAI unavailable ({type(exc).__name__}); using the built-in planner.",
-                        "engine": "local-fallback",
-                    },
-                )
-                async for ev in consume_local():
-                    if ev[0] == "token":
-                        final_parts.append(ev[1].get("text", ""))
-                        meter.mark_token()
-                    yield ev
-                engine_used = "local-fallback"
-            else:
-                note = "\n\nSorry — I hit an error while talking to OpenAI. Please try again."
-                final_parts.append(note)
-                meter.mark_token()
-                yield ("token", {"text": note})
-                yield ("error", {"message": f"{type(exc).__name__}: {exc}"})
-                engine_used = "openai-error"
+            note = f"\n\nSorry — I hit an error while talking to OpenAI ({type(exc).__name__}): {exc}"
+            final_parts.append(note)
+            meter.mark_token()
+            yield ("token", {"text": note})
+            yield ("error", {"message": f"{type(exc).__name__}: {exc}"})
+            engine_used = "openai-error"
         async for ev in finalize(engine_used):
             yield ev
         return

@@ -85,7 +85,7 @@ def user_from_token(token: str | None) -> User | None:
     token = _clean_bearer(token)
     if not token:
         return None
-    if secrets.compare_digest(token, EVAL_TOKEN):
+    if EVAL_TOKEN and secrets.compare_digest(token, EVAL_TOKEN):
         ensure_eval_user()
         return get_user(EVAL_USER_ID)
     payload = decode_token(token)
