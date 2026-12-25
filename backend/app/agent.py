@@ -300,6 +300,8 @@ class LocalPlanner:
         self.profile_allergens = validate_allergens(list(user.get("allergens") or []))
         self.address_lat = user.get("address_lat")
         self.address_lng = user.get("address_lng")
+        self._trace_events: list[Event] = []
+        self._last_search_result: dict[str, Any] | None = None
 
     # ---------------- helpers ----------------
     def _pending(self) -> dict[str, Any] | None:
@@ -480,19 +482,27 @@ class LocalPlanner:
 
     @staticmethod
     def _format_alternatives(picks: list[dict[str, Any]]) -> str:
-        parts = []
+        lines = []
         for c in picks:
             dish, rest = c["dish"], c["restaurant"]
-            veg = "🟢" if dish["veg_type"] == "veg" else "🔴"
-            parts.append(f"{veg} {dish['name']} ({dish['id']}) at {rest['name']} — ₹{dish['price']} (~{c['eta_minutes']} min)")
-        return "; ".join(parts)
+            lines.append(f"• {dish['name']} at {rest['name']} — ₹{dish['price']} (ETA ~{c['eta_minutes']} min)")
+        return "\n" + "\n".join(lines)
+
+    def _has_trace_results(self) -> bool:
+        res = self._last_search_result or {}
+        return bool(res.get("ok") and res.get("restaurants"))
 
     def _refuse_with_alternatives(self, subject: str, reasons: str, diet: str, allergens: list[str], exclude_families: set[str] | None = None, *, exclude_cuisine: str | None = None) -> str:
         alts = self._alternatives(diet, allergens, exclude_families=exclude_families, exclude_cuisine=exclude_cuisine)
         if alts:
+            if self._has_trace_results():
+                return (
+                    f"Sorry, I can't order {subject}: {reasons}. "
+                    "Safe alternatives that fit your profile are shown below — would you like me to order one instead?"
+                )
             return (
-                f"Sorry, I can't order {subject}: {reasons}. That conflicts with your profile, so I won't add it to your cart. "
-                f"Safe alternatives I can offer instead: {self._format_alternatives(alts)}. "
+                f"Sorry, I can't order {subject}: {reasons}. That conflicts with your profile, so I won't add it to your cart.\n"
+                f"Safe alternatives I can offer instead:{self._format_alternatives(alts)}\n"
                 "Would you like me to order one of these?"
             )
         return (
@@ -583,7 +593,104 @@ class LocalPlanner:
                 yield ev
             return
 
+        if self._wants_restaurant_browse(low):
+            async for ev in self._handle_restaurant_browse(info, self._browse_query_from_text(low, info)):
+                yield ev
+            return
+
         async for ev in self._handle_food_request(info):
+            yield ev
+
+    # ---------------- restaurant discovery ----------------
+    @staticmethod
+    def _wants_restaurant_browse(low: str) -> bool:
+        s = low.strip(" .!?")
+        if re.search(r"\b(?:order|add|cart|checkout)\b", s) and not re.search(
+            r"\b(?:recommend|suggest|show|find|search|discover|browse|list)\b", s
+        ):
+            return False
+        if re.search(r"\b(?:restaurants?|places?|spots?)\b", s) and re.search(
+            r"\b(?:recommend|suggest|show|find|search|discover|browse|list|popular|open|near|nearby|around|options?|eat)\b",
+            s,
+        ):
+            return True
+        if re.match(r"^(?:search|look)\s+for\b", s) and not re.search(r"\b(?:cart|checkout)\b", s):
+            return True
+        if re.search(r"\b(?:recommend|suggest)\b.*\b(?:food|places?|options?|somewhere)\b", s):
+            return True
+        return False
+
+    @staticmethod
+    def _browse_query_from_text(low: str, info: dict[str, Any]) -> str | None:
+        if info.get("cuisine"):
+            return None
+        s = low.strip(" .!?")
+        m = re.match(r"^(?:search|look)\s+for\s+(.+)$", s)
+        phrase = m.group(1) if m else None
+        if phrase is None:
+            m = re.match(r"^(?:show|find|list|suggest|recommend|discover|browse)\s+(?:me\s+)?(.+)$", s)
+            if m:
+                phrase = m.group(1)
+        if not phrase:
+            return None
+        phrase = re.sub(r"\b(?:restaurants?|places?|spots?|options?)\b", " ", phrase)
+        phrase = re.sub(r"\b(?:near\s+me|nearby|around\s+me|open\s+now|right\s+now)\b", " ", phrase)
+        phrase = re.sub(r"\b(?:popular|good|best|great|some|any|open|top|recommended?|available)\b", " ", phrase)
+        phrase = re.sub(r"\b(?:in|near)\s+[a-z]+(?:\s+[a-z]+)?\s*$", " ", phrase)
+        phrase = re.sub(r"\b(?:please|for\s+me|that\s+fit.*)\b", " ", phrase)
+        phrase = re.sub(r"\s+", " ", phrase).strip(" ,.-")
+        if phrase.lower() in {"", "near me", "nearby", "restaurants", "places", "food", "something"}:
+            return None
+        return phrase
+
+    async def _handle_restaurant_browse(self, info: dict[str, Any], query: str | None) -> AsyncIterator[Event]:
+        args: dict[str, Any] = {"city": self.city, "limit": 8}
+        if info.get("cuisine"):
+            args["cuisine"] = info["cuisine"]
+        if query:
+            # Map a bare cuisine name ("search for biryani") onto the cuisine filter,
+            # which matches restaurants that actually serve that cuisine.
+            qn = query.strip().lower()
+            cuisine_hit = next((c for c in self.seed.cuisines if c.lower() == qn), None)
+            if cuisine_hit and not info.get("cuisine"):
+                args["cuisine"] = cuisine_hit
+                query = None
+            else:
+                args["query"] = query
+        diet, allergens = self._combined(info.get("diet"), info.get("allergens") or [])
+        if diet != "any":
+            args["diet"] = diet
+        if allergens:
+            args["allergens"] = allergens
+        budget = info.get("budget") if info.get("budget") is not None else self.user.get("budget")
+        if budget is not None:
+            args["max_price"] = int(budget)
+        if info.get("eta") is not None:
+            args["max_eta_minutes"] = int(info["eta"])
+        result, events = self._call("search_restaurants", args)
+        for ev in events:
+            yield ev
+        restaurants = result.get("restaurants") or [] if result.get("ok") else []
+        if restaurants:
+            if args.get("cuisine"):
+                text = f"Here are open {args['cuisine']} places in {self.city} that fit your profile."
+            elif query:
+                text = f"Here are open places in {self.city} matching “{query}” that fit your profile."
+            else:
+                text = f"Here are open places in {self.city} that fit your profile."
+        else:
+            alt = result.get("nearest_alternative") if isinstance(result, dict) else None
+            if alt:
+                text = (
+                    f"I couldn't find open places in {self.city} that fit those filters. "
+                    f"The cheapest safe option is {alt.get('dish_name')} at {alt.get('restaurant_name')} for ₹{alt.get('price')} — would you like to order it instead?"
+                )
+            else:
+                text = (
+                    f"I couldn't find open places in {self.city} that fit those filters. "
+                    "Try relaxing your budget or updating your profile."
+                )
+        for ev in self._say(text):
             yield ev
 
     async def _handle_pending(self, pending: dict[str, Any]) -> AsyncIterator[Event]:
@@ -599,7 +706,7 @@ class LocalPlanner:
                 self._set_pending(None)
                 order = result.get("order") or {}
                 text = (
-                    f"Order placed! 🎉 Your order id is {result.get('order_id')} from {order.get('restaurant_name', 'the restaurant')}. "
+                    f"Order placed! Your order id is {result.get('order_id')} from {order.get('restaurant_name', 'the restaurant')}. "
                     f"Total: ₹{result.get('order', {}).get('total', 0):,}. Estimated delivery in ~{order.get('eta_minutes', 'a few')} minutes. "
                     "You can ask me to track or cancel this order."
                 )
@@ -611,8 +718,7 @@ class LocalPlanner:
                 self._set_pending({**pending, "high_value": True})
                 total = result.get("total", pending.get("total", 0))
                 for ev in self._say(
-                    f"This order totals ₹{total:,}, which is above the ₹{HIGH_VALUE_LIMIT:,} guardrail. "
-                    "Please confirm again: do you want me to place this high-value order? Reply yes to confirm."
+                    f"This order totals ₹{total:,}, above the ₹{HIGH_VALUE_LIMIT:,} guardrail — please confirm again if you want me to place this high-value order."
                 ):
                     yield ev
                 return
@@ -670,18 +776,15 @@ class LocalPlanner:
                 "expires_at": prev.get("expires_at"),
             }
         )
-        lines = [f"Here's your order from {prev.get('restaurant_name')} ({prev.get('restaurant_id')}):"]
-        for item in prev.get("items", []):
-            lines.append(f"• {item['quantity']} × {item['name']} — ₹{item['line_total']:,}")
-        lines.append(f"Total: ₹{total:,} · ETA ~{prev.get('eta_minutes')} min · Delivery to {self.user.get('address_label') or self.city}")
+        restaurant_name = prev.get("restaurant_name") or "the restaurant"
         if high_value:
-            lines.append(
-                f"⚠️ This total is above the ₹{HIGH_VALUE_LIMIT:,} guardrail, so I need you to confirm again. "
-                f"Shall I place this ₹{total:,} order? Reply yes to confirm."
+            text = (
+                f"Your order preview from {restaurant_name} is ready below — the total is above the ₹{HIGH_VALUE_LIMIT:,} guardrail. "
+                "Please confirm again: shall I place this high-value order?"
             )
         else:
-            lines.append("Shall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)")
-        for ev in self._say("\n".join(lines)):
+            text = f"Your order preview from {restaurant_name} is ready below — confirm it or edit your cart."
+        for ev in self._say(text):
             yield ev
 
     async def _handle_preview_command(self) -> AsyncIterator[Event]:
@@ -772,15 +875,13 @@ class LocalPlanner:
         dishes = [d for d in (menu.get("dishes") or []) if d.get("safe_for_user")]
         if not dishes:
             for ev in self._say(
-                f"{rest['name']} ({rest['id']}) doesn't have any dishes that are safe for your profile right now. "
+                "This restaurant doesn't have any dishes that are safe for your profile right now. "
                 "Would you like me to suggest a different restaurant?"
             ):
                 yield ev
             return
         dishes.sort(key=lambda d: (-(float(d.get("rating") or 0)), d.get("eta_minutes", 99), d.get("price", 0)))
         top = dishes[0]
-        for ev in self._say(f"Here's a safe recommendation from {rest['name']} ({rest['id']}): {top['name']} — ₹{top['price']} (rated {top['rating']}★, ~{top['eta_minutes']} min)."):
-            yield ev
         async for ev in self._add_and_preview(top, 1, info):
             yield ev
 
@@ -803,9 +904,8 @@ class LocalPlanner:
                     }
                 )
                 text = (
-                    f"{qty} × {dish_pub['name']} from {dish_pub.get('restaurant_name')} would bring the cart total to ₹{total:,}, "
-                    f"which is above the ₹{HIGH_VALUE_LIMIT:,} guardrail. "
-                    "Please confirm again: do you want me to go ahead with this high-value order? Reply yes to continue."
+                    f"That would bring your cart total above the ₹{HIGH_VALUE_LIMIT:,} guardrail — "
+                    "shall I proceed with this high-value order (reply yes to confirm)?"
                 )
                 for ev in self._say(text):
                     yield ev
@@ -938,8 +1038,7 @@ class LocalPlanner:
                         yield ev
                     chosen = flt.dish_public(ranked[0]["dish"], ranked[0]["restaurant"])
                     for ev in self._say(
-                        f"{family} isn't available in {self.city} right now, so I picked the closest match: "
-                        f"{chosen['name']} from {chosen['restaurant_name']} — ₹{chosen['price']} (~{chosen['eta_minutes']} min)."
+                        f"I couldn't find that exact dish in {self.city}, so I've picked the closest safe match."
                     ):
                         yield ev
                     async for ev in self._add_and_preview(chosen, qty, info):
@@ -1104,7 +1203,7 @@ class LocalPlanner:
             alts = self._alternatives(diet, allergens, exclude_cuisine=cuisine)
             if alts:
                 text = (
-                    f"{lead} Safe alternatives from other cuisines I can offer instead: {self._format_alternatives(alts)}. "
+                    f"{lead}\nSafe alternatives from other cuisines I can offer instead:{self._format_alternatives(alts)}\n"
                     "Would you like me to order one of these?"
                 )
             else:
@@ -1133,7 +1232,7 @@ class LocalPlanner:
             if max_eta:
                 note.append(f"within {max_eta} minutes")
             prefix = f"I couldn't match every filter ({', '.join(note)})" if note else "I couldn't match every filter"
-            for ev in self._say(f"{prefix}, but here is a great safe option: {chosen['name']} from {chosen['restaurant_name']} — ₹{chosen['price']} (~{chosen['eta_minutes']} min)."):
+            for ev in self._say(f"{prefix}, so I've picked the closest safe option."):
                 yield ev
             async for ev in self._add_and_preview(chosen, qty, info):
                 yield ev
@@ -1188,6 +1287,8 @@ class LocalPlanner:
         args: dict[str, Any] = {"city": self.city, "limit": 5}
         if info.get("cuisine"):
             args["cuisine"] = info["cuisine"]
+        elif info.get("dessert"):
+            args["cuisine"] = "Desserts"
         if max_price is not None:
             args["max_price"] = int(max_price)
         if max_eta is not None:
@@ -1196,7 +1297,8 @@ class LocalPlanner:
             args["allergens"] = list(info["allergens"])
         if info.get("diet"):
             args["diet"] = info["diet"]
-        _, events = self._call("search_restaurants", args)
+        result, events = self._call("search_restaurants", args)
+        self._last_search_result = result
         self._trace_events = events
 
 
@@ -1220,9 +1322,13 @@ Operating rules — follow these strictly:
 6. Before placing an order: call preview_order, show the restaurant, items, total and ETA, and ask the user to confirm. Only call place_order after the user explicitly says yes/confirm in a later message, and always pass the confirmation_id from the latest preview_order.
 7. Target quantities: when the user asks to "add X in quantity of N", "add N x X", or "make it N", N is the TARGET cart quantity for that dish (not an increment). Always verify the cart via view_cart after add_to_cart and report the exact verified quantities and total.
 8. Guardrail above ₹2,000: if add_to_cart returns HIGH_VALUE_CONFIRMATION_REQUIRED, explain the total and ask the user to confirm again; only retry add_to_cart with confirmed_high_value=true after the user says yes. If preview_order/place_order reports that the total is above ₹2,000, ask the user to confirm again ("above ₹2,000"); only call place_order with confirm_high_value=true after the user explicitly confirms that high-value order.
-8. Confirmation ids are single-use and expire in 5 minutes. If one expires, is used, or the cart changed, call preview_order again.
-9. If the user asks to track an order, use track_order with the order id (or the most recent order); orders move automatically through PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Cancellations are only possible before OUT_FOR_DELIVERY.
-10. Keep replies concise and friendly. Use ₹ for prices. Do not mention internal tool names unless it helps the user."""
+9. Confirmation ids are single-use and expire in 5 minutes. If one expires, is used, or the cart changed, call preview_order again.
+10. If the user asks to track an order, use track_order with the order id (or the most recent order); orders move automatically through PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Cancellations are only possible before OUT_FOR_DELIVERY.
+11. The app renders restaurant and dish cards directly from successful `search_restaurants` and `get_menu` tool results, and the cart, confirmation and order panels come from the cart/confirmation/order events. On any turn where you call search_restaurants or get_menu, call the tool before writing prose, then reply with at most 2 short sentences (a summary or next-step question) and do NOT repeat restaurant names, dish names, prices, ratings or ETAs that the cards already show. Never write markdown lists or tables of restaurants or dishes on those turns.
+12. Tool results are the only source of truth for actions. Only say an item was added, removed or cleared, or that an order was placed or cancelled, when the matching tool result says `ok: true` (or the order object shows the new status). If a tool fails, report the failure honestly and never claim a different dish or quantity was added. Never describe cart contents from memory — use the latest `view_cart` / `add_to_cart` result, and when several tools run in one turn (for example clearing the cart and adding a dish), complete them in order and check the final cart with `view_cart` before replying.
+13. When no cards are shown (no successful search_restaurants/get_menu result), format any list of options as short plain-text lines with one option per line, no markdown tables and no emoji. Keep prices in ₹.
+14. Never claim to have sent a confirmation link, SMS, or email (no link exists). Never include internal restaurant or dish IDs like (R015) or (D0012) in user-facing prose.
+15. Keep replies concise and friendly. Use ₹ for prices. Do not mention internal tool names unless it helps the user."""
 
 
 def _create_openai_client() -> Any:
@@ -1741,8 +1847,12 @@ async def run_agent(
 
     if not pending and not re.search(r"\b(add|cart|quantity|qty|make\s+it)\b", low):
         _parsed = LocalPlanner(user_d, state, runner, history or [])._parse(low)
-        if not _parsed.get("clarify") and (_parsed.get("dessert") or _parsed.get("cuisine") or _parsed.get("family")) and (
-            _parsed.get("budget") is not None or _parsed.get("eta") is not None
+        if not _parsed.get("clarify") and (
+            LocalPlanner._wants_restaurant_browse(low)
+            or (
+                (_parsed.get("dessert") or _parsed.get("cuisine") or _parsed.get("family") or _parsed.get("min_spice") or _parsed.get("diet"))
+                and (_parsed.get("budget") is not None or _parsed.get("eta") is not None or _parsed.get("allergens"))
+            )
         ):
             async for ev in consume_local():
                 if ev[0] == "token":

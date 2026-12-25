@@ -303,6 +303,7 @@ def search_restaurants_list(
         best = matching_dishes[0]
         eta_minutes = min(d["eta_minutes"] for d in matching_dishes)
         min_price = min(int(d["price"]) for d in matching_dishes)
+        travel_minutes = delivery_minutes(rest, lat, lng)
         public = {
             "id": rest["id"],
             "name": rest["name"],
@@ -313,11 +314,24 @@ def search_restaurants_list(
             "open_hours": rest.get("open_hours"),
             "is_open": bool(rest.get("is_open")),
             "price_band": rest.get("price_band"),
+            "travel_minutes": travel_minutes,
             "eta_minutes": eta_minutes,
             "matching_dishes_count": len(matching_dishes),
             "min_price": min_price,
             "top_dishes": [
-                {"dish_id": d["id"], "name": d["name"], "price": d["price"], "eta_minutes": d["eta_minutes"], "rating": d["rating"]}
+                {
+                    "dish_id": d["id"],
+                    "name": d["name"],
+                    "price": d["price"],
+                    "prep_minutes": int(d["prep_minutes"]),
+                    "eta_minutes": d["eta_minutes"],
+                    "rating": d["rating"],
+                    "veg_type": d["veg_type"],
+                    "jain_friendly": bool(d.get("jain_friendly")),
+                    "allergens": list(d.get("allergens") or []),
+                    "safe_for_user": True,
+                    "unsafe_reasons": [],
+                }
                 for d in matching_dishes[:3]
             ],
             "_query_score": query_score,

@@ -221,6 +221,7 @@ class AuthResponse(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     session_id: str | None = None
+    source: Literal["user", "action"] = "user"
 
 
 class ToolArgs(BaseModel):

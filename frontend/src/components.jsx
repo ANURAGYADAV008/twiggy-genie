@@ -4,7 +4,7 @@ import { authGuest, authLogin, authRegister } from "./api.js";
 export const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
 
 export const DIET_LABELS = {
-  any: "No restriction",
+  any: "Any diet",
   veg: "Vegetarian",
   eggetarian: "Eggetarian",
   jain: "Jain",
@@ -207,17 +207,53 @@ function ItemTile({ vegType, small = false }) {
 const RAW_META_LIST_RE = /^\s*(?:[-*•]|\d+\.)\s*(?:\*\*)?(?:Cuisine|Rating|ETA|Price|Open|Hours|Top dishes|Dishes|Delivery)(?:\*\*)?\s*:/im;
 const MD_LIST_LINE_RE = /^\s*(?:[-*•]|\d+\.)\s+/;
 const MD_TABLE_LINE_RE = /^\s*\|.*\|\s*$/;
+const INTERNAL_ID_RE = /\s*\([RD]\d{3,5}\)/g;
+const FAKE_LINK_RE = /[^.!?]*\b(?:sent you|emailed you|texted you)\b[^.!?]*\bconfirmation\s+link\b[^.!?]*[.!?]?/gi;
+const CLOSING_SENTENCE_RE = /^(?:let me know|would you like|tell me|ask me|want me to|if you(?:'|’)d like|which (?:one|dish|restaurant)|pick any|shall i)/i;
+
+function splitSentences(text) {
+  return String(text || "")
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function stripProseArtifacts(text) {
+  return String(text || "")
+    .replace(INTERNAL_ID_RE, "")
+    .replace(FAKE_LINK_RE, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
 
 function sanitizeAssistantProse(text, hasResults) {
-  const raw = String(text || "");
-  if (!raw.trim()) return { text: "", missingStructured: false };
+  const raw = stripProseArtifacts(text);
+  if (!raw) return { summary: "", closing: "", missingStructured: false };
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
   if (hasResults) {
     const kept = lines
       .map((line) => line.trim())
       .filter((line) => line && !MD_LIST_LINE_RE.test(line) && !MD_TABLE_LINE_RE.test(line) && !/^---+$/.test(line));
     const joined = kept.join(" ").replace(/\s+/g, " ").trim();
-    return { text: joined || "Matching options are shown below.", missingStructured: false };
+    const sentences = splitSentences(joined);
+    const summaryParts = [];
+    const closingParts = [];
+    for (const s of sentences) {
+      if (closingParts.length > 0 || (summaryParts.length > 0 && (s.endsWith("?") || CLOSING_SENTENCE_RE.test(s)))) {
+        closingParts.push(s);
+      } else if (summaryParts.length === 0 && sentences.length > 1 && (s.endsWith("?") || CLOSING_SENTENCE_RE.test(s))) {
+        closingParts.push(s);
+      } else {
+        summaryParts.push(s);
+      }
+    }
+    const summary = summaryParts.join(" ").replace(/:\s*$/, ".").trim();
+    const closing = closingParts.join(" ").trim();
+    return {
+      summary: summary || (closing ? "" : "Matching options are shown below."),
+      closing,
+      missingStructured: false,
+    };
   }
   const hasRawMetaList = RAW_META_LIST_RE.test(raw);
   if (hasRawMetaList) {
@@ -225,7 +261,8 @@ function sanitizeAssistantProse(text, hasResults) {
       .map((line) => line.trim())
       .filter((line) => line && !MD_LIST_LINE_RE.test(line) && !MD_TABLE_LINE_RE.test(line) && !/^---+$/.test(line));
     return {
-      text: kept.join("\n").trim(),
+      summary: kept.join("\n").trim(),
+      closing: "",
       missingStructured: true,
     };
   }
@@ -238,11 +275,11 @@ function sanitizeAssistantProse(text, hasResults) {
     })
     .filter(Boolean)
     .join("\n");
-  return { text: cleaned, missingStructured: false };
+  return { summary: cleaned, closing: "", missingStructured: false };
 }
 
-function dietTagLabel(vegType, jainFriendly) {
-  if (vegType === "jain" || (vegType === "veg" && jainFriendly)) return "jain";
+function dietTagLabel(vegType) {
+  if (vegType === "jain") return "jain";
   if (vegType === "veg") return "veg";
   if (vegType === "egg") return "egg";
   if (vegType === "nonveg") return "non-veg";
@@ -941,7 +978,7 @@ function safetyFilters(args, user) {
   return parts;
 }
 
-function DishRow({ dish: d, restEta, closed, cartItems, user, busy, onAddDish, onChangeQty }) {
+function DishRow({ dish: d, restEta, travelMinutes, closed, cartItems, user, busy, onAddDish, onChangeQty }) {
   const dishId = d.id || d.dish_id;
   const cartItem = cartItems.find((i) => i.dish_id === dishId);
   const reasons = Array.isArray(d.unsafe_reasons) ? d.unsafe_reasons.filter(Boolean) : [];
@@ -953,17 +990,24 @@ function DishRow({ dish: d, restEta, closed, cartItems, user, busy, onAddDish, o
       ? sentenceCase(reasons.slice(0, 2).join(" · "))
       : "Not safe for your profile";
   const rating = Number(d.rating);
+  const rawPrep = d.prep_minutes;
+  const prep = rawPrep !== undefined && rawPrep !== null && Number.isFinite(Number(rawPrep)) ? Math.round(Number(rawPrep)) : null;
   const rawEta = d.eta_minutes ?? restEta;
-  const eta = rawEta !== undefined && rawEta !== null && Number.isFinite(Number(rawEta)) ? Math.round(Number(rawEta)) : null;
+  const etaVal = rawEta !== undefined && rawEta !== null && Number.isFinite(Number(rawEta)) ? Math.round(Number(rawEta)) : null;
+  const minConsistentEta =
+    prep !== null && Number.isFinite(Number(travelMinutes)) ? prep + Math.round(Number(travelMinutes)) : null;
+  const displayEta = etaVal !== null && minConsistentEta !== null ? Math.max(etaVal, minConsistentEta) : etaVal;
   const allergens = Array.isArray(d.allergens) ? d.allergens : null;
   const quantity = cartItem ? cartItem.quantity ?? cartItem.qty ?? 1 : 0;
 
   const metaParts = [];
   if (d.price !== undefined && d.price !== null && Number.isFinite(Number(d.price))) metaParts.push(inr(d.price));
   if (Number.isFinite(rating) && rating > 0) metaParts.push(`${rating.toFixed(1)}\u00A0rating`);
-  if (eta !== null) metaParts.push(`${eta}\u00A0min`);
+  if (prep !== null) metaParts.push(`prep\u00A0${prep}\u00A0min`);
+  else if (displayEta !== null) metaParts.push(`ETA\u00A0${displayEta}\u00A0min`);
 
-  const dietTag = dietTagLabel(d.veg_type, d.jain_friendly);
+  const dietTag = dietTagLabel(d.veg_type);
+  const showJainBadge = Boolean(d.jain_friendly) && d.veg_type !== "jain";
   const freeTags = [];
   if (allergens && !unsafe) {
     const presentSet = new Set(allergens.map((a) => String(a || "").toLowerCase()));
@@ -984,9 +1028,10 @@ function DishRow({ dish: d, restEta, closed, cartItems, user, busy, onAddDish, o
           <span className="dish-name">{d.name}</span>
         </div>
         {metaParts.length > 0 && <p className="dish-meta">{metaParts.join(" · ")}</p>}
-        {(dietTag || freeTags.length > 0 || (allergens && allergens.length > 0)) && (
+        {(dietTag || showJainBadge || freeTags.length > 0 || (allergens && allergens.length > 0)) && (
           <div className="dish-tags">
             {dietTag && <span className={`dish-tag ${d.veg_type === "veg" || d.veg_type === "jain" ? "tag-safe" : ""}`}>{dietTag}</span>}
+            {showJainBadge && <span className="dish-tag tag-safe">jain</span>}
             {freeTags.map((tag) => (
               <span key={tag} className="dish-tag tag-safe">
                 {tag}
@@ -1030,13 +1075,37 @@ function DishRow({ dish: d, restEta, closed, cartItems, user, busy, onAddDish, o
   );
 }
 
+function formatRestaurantEta(restaurant, dishes) {
+  const travel = Number(restaurant?.travel_minutes);
+  const etas = dishes
+    .map((d) => {
+      const e = Number(d.eta_minutes);
+      const p = Number(d.prep_minutes);
+      if (Number.isFinite(p) && Number.isFinite(travel) && travel > 0) {
+        return Number.isFinite(e) ? Math.max(Math.round(e), Math.round(p + travel)) : Math.round(p + travel);
+      }
+      return Number.isFinite(e) ? Math.round(e) : null;
+    })
+    .filter((v) => v !== null && v > 0);
+  if (etas.length > 0) {
+    const minEta = Math.min(...etas);
+    const maxEta = Math.max(...etas);
+    return minEta === maxEta ? `ETA ${minEta} min` : `ETA ${minEta}–${maxEta} min`;
+  }
+  const restEta = Number(restaurant?.eta_minutes);
+  if (restaurant?.eta_minutes !== undefined && restaurant?.eta_minutes !== null && Number.isFinite(restEta)) {
+    return `ETA ${Math.round(restEta)} min`;
+  }
+  return "";
+}
+
 function RestaurantCard({ restaurant: r, dishes, closed, cartItems, user, busy, onAddDish, onChangeQty }) {
   const rating = Number(r.rating);
-  const eta = Number(r.eta_minutes);
+  const etaLabel = formatRestaurantEta(r, dishes);
   const meta = [];
   if (r.cuisine) meta.push(r.cuisine);
-  if (Number.isFinite(rating) && rating > 0) meta.push(rating.toFixed(1));
-  if (r.eta_minutes !== undefined && r.eta_minutes !== null && Number.isFinite(eta)) meta.push(`${Math.round(eta)} min`);
+  if (Number.isFinite(rating) && rating > 0) meta.push(`${rating.toFixed(1)} rating`);
+  if (etaLabel) meta.push(etaLabel);
 
   return (
     <article className={`rest-card ${closed ? "is-closed" : ""}`}>
@@ -1054,6 +1123,7 @@ function RestaurantCard({ restaurant: r, dishes, closed, cartItems, user, busy, 
               key={d.id || d.name}
               dish={d}
               restEta={r.eta_minutes}
+              travelMinutes={r.travel_minutes}
               closed={closed}
               cartItems={cartItems}
               user={user}
@@ -1070,12 +1140,33 @@ function RestaurantCard({ restaurant: r, dishes, closed, cartItems, user, busy, 
   );
 }
 
+function provableResultFilters(args, user, shownRestaurants, menus) {
+  const raw = safetyFilters(args, user);
+  if (!raw.length) return [];
+  const allDishes = [];
+  for (const r of shownRestaurants) {
+    const dishes = pickDishes(r, menus[r.id], r.is_open === false || menus[r.id]?.restaurant?.is_open === false);
+    for (const d of dishes) allDishes.push(d);
+  }
+  if (!allDishes.length) return raw;
+  return raw.filter((label) => {
+    const low = label.toLowerCase();
+    if (low === "vegetarian") return allDishes.every((d) => !d.veg_type || d.veg_type === "veg");
+    if (low === "jain") return allDishes.every((d) => d.jain_friendly === true || d.veg_type === "jain");
+    if (low.startsWith("no ")) {
+      const alg = low.slice(3).replace(/\s+/g, "_");
+      return allDishes.every((d) => !Array.isArray(d.allergens) || !d.allergens.some((a) => String(a).toLowerCase() === alg));
+    }
+    return true;
+  });
+}
+
 export function StructuredResults({ trace, cart, busy, user, onAddDish, onChangeQty }) {
   const model = useMemo(() => buildResultsModel(trace), [trace]);
   if (model.restaurants.length === 0) return null;
 
   const shown = model.restaurants.slice(0, INITIAL_CARD_LIMIT);
-  const filters = safetyFilters(model.filterArgs, user);
+  const filters = provableResultFilters(model.filterArgs, user, shown, model.menus);
   const cartItems = cart?.items || [];
 
   return (
@@ -1109,6 +1200,30 @@ export function StructuredResults({ trace, cart, busy, user, onAddDish, onChange
   );
 }
 
+function SkeletonResults() {
+  return (
+    <div className="results-skeleton" aria-hidden="true">
+      {[0, 1].map((idx) => (
+        <div key={idx} className="rest-card skeleton-card">
+          <div className="skeleton-head">
+            <span className="sk-bar sk-title" />
+            <span className="sk-bar sk-pill" />
+          </div>
+          <span className="sk-bar sk-meta" />
+          <div className="skeleton-dish">
+            <span className="sk-tile" />
+            <div className="skeleton-dish-lines">
+              <span className="sk-bar sk-dish-name" />
+              <span className="sk-bar sk-dish-meta" />
+            </div>
+            <span className="sk-bar sk-btn" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Tool trace — collapsed chip + rail panel
 // ---------------------------------------------------------------------------
@@ -1133,16 +1248,21 @@ function TraceMark({ item }) {
   );
 }
 
-export function TraceChip({ trace }) {
+export function TraceChip({ trace, engine, firstTokenMs, totalMs }) {
   const items = trace || [];
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;
 
   const running = items.some((t) => t.running);
   const failed = items.some((t) => !t.running && t.ok === false);
-  const totalMs = items.reduce((sum, t) => sum + (typeof t.duration_ms === "number" ? t.duration_ms : 0), 0);
+  const sumMs = items.reduce((sum, t) => sum + (typeof t.duration_ms === "number" ? t.duration_ms : 0), 0);
   const count = items.length;
-  const label = `${count} ${count === 1 ? "tool" : "tools"} · ${running ? "…" : `${(totalMs / 1000).toFixed(2)}s`}`;
+  const label = `${count} ${count === 1 ? "tool" : "tools"} · ${running ? "…" : `${(sumMs / 1000).toFixed(2)}s`}`;
+
+  const metaParts = [];
+  if (engine) metaParts.push(ENGINE_LABELS[engine] || engine);
+  if (typeof firstTokenMs === "number") metaParts.push(`${formatLatency(firstTokenMs)} first token`);
+  if (typeof totalMs === "number") metaParts.push(`${formatLatency(totalMs)} total`);
 
   return (
     <div className={`trace-chip-wrap ${open ? "open" : ""}`}>
@@ -1160,18 +1280,21 @@ export function TraceChip({ trace }) {
         <Icon name={open ? "chevronUp" : "chevronDown"} size={13} />
       </button>
       {open && (
-        <ul className="trace-detail">
-          {items.map((t) => (
-            <li key={t.id} className="trace-detail-row" title={t.error || undefined}>
-              <TraceMark item={t} />
-              <code>{t.name}</code>
-              <span className={`trace-ok trace-ok-${t.running ? "running" : t.ok === false ? "fail" : "ok"}`}>
-                {t.running ? "running" : t.ok === false ? "failed" : "ok"}
-              </span>
-              <span className="trace-ms">{t.running ? "…" : formatMs(t.duration_ms)}</span>
-            </li>
-          ))}
-        </ul>
+        <div className="trace-detail">
+          <ul className="trace-detail-list">
+            {items.map((t) => (
+              <li key={t.id} className="trace-detail-row" title={t.error || undefined}>
+                <TraceMark item={t} />
+                <code>{t.name}</code>
+                <span className={`trace-ok trace-ok-${t.running ? "running" : t.ok === false ? "fail" : "ok"}`}>
+                  {t.running ? "running" : t.ok === false ? "failed" : "ok"}
+                </span>
+                <span className="trace-ms">{t.running ? "…" : formatMs(t.duration_ms)}</span>
+              </li>
+            ))}
+          </ul>
+          {metaParts.length > 0 && <p className="trace-detail-meta">{metaParts.join(" · ")}</p>}
+        </div>
       )}
     </div>
   );
@@ -1213,9 +1336,14 @@ function TraceExpandableRow({ item: t }) {
   );
 }
 
-export function TracePanel({ trace, message }) {
-  const items = trace && trace.length ? trace : message?.trace || [];
+export function TracePanel({ message }) {
+  const items = message?.trace || [];
   const meta = message && !message.streaming ? message : null;
+  const metaParts = [];
+  if (meta?.engine) metaParts.push(ENGINE_LABELS[meta.engine] || meta.engine);
+  if (typeof meta?.t_first_token_ms === "number") metaParts.push(`${formatLatency(meta.t_first_token_ms)} first token`);
+  if (typeof meta?.t_total_ms === "number") metaParts.push(`${formatLatency(meta.t_total_ms)} total`);
+
   return (
     <div className="rail-pane">
       <header className="rail-head">
@@ -1231,16 +1359,10 @@ export function TracePanel({ trace, message }) {
         <>
           <ul className="trace-list">
             {items.map((t) => (
-              <TraceExpandableRow key={t.id} item={t} />
+              <TraceExpandableRow key={`${message.id}-${t.id}`} item={t} />
             ))}
           </ul>
-          {meta && (
-            <p className="trace-meta">
-              <span>{ENGINE_LABELS[meta.engine] || meta.engine}</span>
-              {typeof meta.t_first_token_ms === "number" && <span>first token {formatLatency(meta.t_first_token_ms)}</span>}
-              {typeof meta.t_total_ms === "number" && <span>total {formatLatency(meta.t_total_ms)}</span>}
-            </p>
-          )}
+          {metaParts.length > 0 && <p className="trace-meta">{metaParts.join(" · ")}</p>}
         </>
       )}
     </div>
@@ -1250,7 +1372,32 @@ export function TracePanel({ trace, message }) {
 // ---------------------------------------------------------------------------
 // Chat message
 // ---------------------------------------------------------------------------
+function useDelayedFlag(active, delayMs = 600) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setShown(false);
+      return undefined;
+    }
+    const id = setTimeout(() => setShown(true), delayMs);
+    return () => clearTimeout(id);
+  }, [active, delayMs]);
+  return shown;
+}
+
+export function ActionChip({ label }) {
+  if (!label) return null;
+  return (
+    <div className="action-chip-row" role="status">
+      <span className="action-chip">{label}</span>
+    </div>
+  );
+}
+
 export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQty, onRetry }) {
+  if (message.role === "action") {
+    return <ActionChip label={message.label} />;
+  }
   const isUser = message.role === "user";
   const stamp = message.ts ? formatClock(message.ts) : "";
 
@@ -1269,9 +1416,11 @@ export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQt
   const streaming = Boolean(message.streaming);
   const hasResults = traceHasResults(trace);
   const prose = useMemo(() => sanitizeAssistantProse(message.text, hasResults), [message.text, hasResults]);
-  const hasText = Boolean(prose.text);
+  const hasSummary = Boolean(prose.summary);
+  const hasClosing = Boolean(prose.closing);
   const runningTool = trace.find((t) => t.running);
   const statusText = runningTool ? `Running ${runningTool.name}…` : message.status || "Thinking…";
+  const showSkeleton = useDelayedFlag(streaming && !hasResults && !hasSummary, 600);
 
   return (
     <div className="msg msg-assistant">
@@ -1279,19 +1428,20 @@ export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQt
         <Icon name="leaf" size={14} strokeWidth={2} />
       </span>
       <div className="msg-body">
-        {streaming && !hasText && (
+        {streaming && !hasSummary && (
           <div className="msg-wait">
             <span className="msg-status" role="status">
               <i className="live-dot" aria-hidden="true" />
               {statusText}
             </span>
+            {showSkeleton && !hasResults && <SkeletonResults />}
           </div>
         )}
 
-        {hasText && (
+        {hasSummary && (
           <div className={`msg-text ${hasResults ? "is-summary" : ""}`}>
-            <RichText text={prose.text} />
-            {streaming && <span className="caret" aria-hidden="true" />}
+            <RichText text={prose.summary} />
+            {streaming && !hasClosing && <span className="caret" aria-hidden="true" />}
           </div>
         )}
 
@@ -1301,7 +1451,7 @@ export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQt
           </p>
         )}
 
-        {streaming && hasText && (
+        {streaming && hasSummary && (
           <div className="msg-status" role="status">
             <i className="live-dot" aria-hidden="true" />
             {statusText}
@@ -1319,6 +1469,13 @@ export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQt
           />
         )}
 
+        {hasClosing && (
+          <p className="msg-closing">
+            <RichText text={prose.closing} />
+            {streaming && <span className="caret" aria-hidden="true" />}
+          </p>
+        )}
+
         {message.error && (
           <div className="msg-error" role="alert">
             <span>{message.error}</span>
@@ -1330,17 +1487,14 @@ export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQt
           </div>
         )}
 
-        {!streaming && (
+        {!streaming && trace.length > 0 && (
           <div className="msg-foot">
-            {trace.length > 0 && <TraceChip trace={trace} />}
-            {typeof message.t_first_token_ms === "number" && (
-              <span className="msg-latency">{formatLatency(message.t_first_token_ms)} first</span>
-            )}
-            {typeof message.t_total_ms === "number" && (
-              <span className="msg-latency">{formatLatency(message.t_total_ms)} total</span>
-            )}
-            {message.engine && <span className="msg-engine">{ENGINE_LABELS[message.engine] || message.engine}</span>}
-            {stamp && <time className="msg-time">{stamp}</time>}
+            <TraceChip
+              trace={trace}
+              engine={message.engine}
+              firstTokenMs={message.t_first_token_ms}
+              totalMs={message.t_total_ms}
+            />
           </div>
         )}
       </div>
@@ -1379,19 +1533,11 @@ export function ChatEmpty({ firstName, suggestions, busy, onPick }) {
 // ---------------------------------------------------------------------------
 // Cart
 // ---------------------------------------------------------------------------
-export function CartPanel({ cart, confirmation, user, busy, onPreview, onClear, onChangeQty, onRemove }) {
+export function CartPanel({ cart, user, busy, onPreview, onClear, onChangeQty, onRemove }) {
   const items = cart?.items || [];
   const total = cart?.total ?? 0;
   const subtotal = cart?.subtotal ?? total;
   const isEmpty = items.length === 0;
-  const deliveryFee =
-    typeof cart?.delivery_fee === "number"
-      ? cart.delivery_fee
-      : typeof confirmation?.preview?.delivery_fee === "number" &&
-          confirmation.restaurant_id === cart?.restaurant_id &&
-          Number(confirmation.total) === Number(total)
-        ? confirmation.preview.delivery_fee
-        : null;
   const checks = useMemo(() => computeProvableChecks(cart, user), [cart, user]);
 
   return (
@@ -1399,7 +1545,7 @@ export function CartPanel({ cart, confirmation, user, busy, onPreview, onClear, 
       <header className="rail-head">
         <span className="mono-label">YOUR CART</span>
         {!isEmpty && (
-          <button type="button" className="link-btn" onClick={onClear} disabled={busy}>
+          <button type="button" className="link-btn" onClick={onClear} disabled={busy} aria-label="Clear cart">
             Clear
           </button>
         )}
@@ -1455,19 +1601,14 @@ export function CartPanel({ cart, confirmation, user, busy, onPreview, onClear, 
 
           <div className="cart-totals">
             <div className="sum-row">
-              <span>Subtotal</span>
+              <span>Item total</span>
               <span>{inr(subtotal)}</span>
             </div>
-            {deliveryFee !== null && (
-              <div className="sum-row">
-                <span>Delivery</span>
-                <span>{deliveryFee === 0 ? "Free" : inr(deliveryFee)}</span>
-              </div>
-            )}
             <div className="sum-row sum-total">
               <span>Total</span>
               <strong>{inr(total)}</strong>
             </div>
+            <p className="cart-fee-note">No delivery fee or taxes in this demo</p>
           </div>
 
           {checks.length > 0 && (
@@ -1522,7 +1663,10 @@ function useCountdown(expiresAt) {
   return remaining;
 }
 
-export function ConfirmationCard({ confirmation, busy, onConfirm, onDecline, user }) {
+export const ConfirmationCard = React.forwardRef(function ConfirmationCard(
+  { confirmation, busy, placing, onConfirm, onDecline, user },
+  ref
+) {
   const remaining = useCountdown(confirmation?.expires_at);
   const expired = remaining !== null && remaining <= 0;
   if (!confirmation) return null;
@@ -1531,10 +1675,14 @@ export function ConfirmationCard({ confirmation, busy, onConfirm, onDecline, use
   const secs = remaining !== null ? remaining % 60 : 0;
   const high = Boolean(confirmation.requires_extra_confirmation || confirmation.high_value);
   const city = confirmation.preview?.address?.city || confirmation.city || user?.city || "";
+  const rawAddress = String(user?.address_label || confirmation.preview?.address?.label || "").trim();
+  const hasSavedAddress = Boolean(rawAddress) && !/city\s+centre$/i.test(rawAddress);
   const items = confirmation.items || [];
+  const timerLabel =
+    remaining === null ? "Confirmation expires in 5:00" : expired ? "Confirmation expired" : `Confirmation expires in ${mins}:${String(secs).padStart(2, "0")}`;
 
   return (
-    <section className={`confirm-card ${high ? "is-high" : ""}`} aria-label="Order confirmation">
+    <section ref={ref} className={`confirm-card ${high ? "is-high" : ""}`} aria-label="Order confirmation">
       <header className="confirm-head">
         <div className="confirm-heading">
           <span className="confirm-leaf" aria-hidden="true">
@@ -1542,9 +1690,9 @@ export function ConfirmationCard({ confirmation, busy, onConfirm, onDecline, use
           </span>
           <h3 className="confirm-title">{high ? "Confirm high-value order" : "Confirm your order"}</h3>
         </div>
-        <span className={`countdown ${expired ? "is-expired" : ""}`} title="Confirmation expires in 5 minutes">
+        <span className={`countdown ${expired ? "is-expired" : ""}`} role="timer" aria-live="off">
           <Icon name="clock" size={12} />
-          {remaining === null ? "5:00" : expired ? "Expired" : `${mins}:${String(secs).padStart(2, "0")}`}
+          <span>{timerLabel}</span>
         </span>
       </header>
 
@@ -1568,35 +1716,49 @@ export function ConfirmationCard({ confirmation, busy, onConfirm, onDecline, use
       <div className="confirm-meta-row">
         <span className="confirm-eta-inline">
           <Icon name="clock" size={14} />
-          {confirmation.eta_minutes ? `ETA ${confirmation.eta_minutes} min` : "ETA pending"}
+          <span>{confirmation.eta_minutes ? `ETA ${confirmation.eta_minutes} min` : "ETA pending"}</span>
         </span>
         <span className="confirm-place">{[confirmation.restaurant_name, city].filter(Boolean).join(" · ")}</span>
       </div>
+
+      <p className="confirm-address">
+        <Icon name="pin" size={13} />
+        <span>
+          {hasSavedAddress ? `Deliver to: ${rawAddress}` : `Delivery area: ${city || "your city"} — add exact address in profile`}
+        </span>
+      </p>
 
       {high && (
         <p className="confirm-high-note">This total is above ₹2,000. Confirm once more to place this high-value order.</p>
       )}
 
       <div className="confirm-actions">
-        <button type="button" className="btn btn-primary confirm-btn-primary" onClick={onConfirm} disabled={busy || expired}>
-          <span>Confirm order</span>
-          <Icon name="arrowRight" size={16} strokeWidth={2} />
+        <button
+          type="button"
+          className="btn btn-primary confirm-btn-primary"
+          onClick={onConfirm}
+          disabled={busy || placing || expired}
+          aria-busy={placing}
+        >
+          <span>{placing ? "Placing order…" : "Confirm order"}</span>
+          {!placing && <Icon name="arrowRight" size={16} strokeWidth={2} />}
         </button>
         <button
           type="button"
           className="btn btn-ghost confirm-btn-edit"
           onClick={onDecline}
-          disabled={busy}
+          disabled={busy || placing}
           title="Dismiss this preview and edit your cart"
         >
           Edit cart
         </button>
       </div>
 
-      {expired && <p className="form-error">This confirmation expired after 5 minutes. Ask Genie to preview the order again.</p>}
+      {!expired && !placing && <p className="confirm-hint">Tap Confirm order or type yes to place.</p>}
+      {expired && <p className="form-error">This confirmation expired after 5 minutes. Preview your cart again to get a fresh one.</p>}
     </section>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // Order tracking
@@ -1702,8 +1864,8 @@ export function OrderPanel({ order, busy, onRefresh, onCancel }) {
               <strong>{inr(order.total)}</strong>
             </div>
             <div>
-              <span className="mono-label">ETA</span>
-              <strong>{order.eta_minutes ? `${order.eta_minutes} min` : "—"}</strong>
+              <span className="mono-label">{cancelled || delivered ? "STATUS" : "ETA"}</span>
+              <strong>{cancelled || delivered ? statusLabel(statusUpper) : order.eta_minutes ? `${order.eta_minutes} min` : "—"}</strong>
             </div>
           </div>
 
@@ -1741,13 +1903,12 @@ const RAIL_TABS = [
 export function OrderRail({
   tab,
   onTab,
+  onOpenTab,
   open,
   onOpenChange,
   cart,
-  confirmation,
   order,
-  trace,
-  lastAssistant,
+  lastTracedMessage,
   busy,
   user,
   onPreview,
@@ -1806,8 +1967,14 @@ export function OrderRail({
                     onClick={() => onTab(t.key)}
                     onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   >
-                    {t.label}
-                    {t.key === "cart" && count > 0 && <span className="tab-badge">{count}</span>}
+                    <span>{t.label}</span>
+                    {t.key === "cart" && count > 0 && (
+                      <>
+                        {" "}
+                        <span className="tab-badge">{count}</span>
+                        <span className="sr-only"> {count === 1 ? "item" : "items"}</span>
+                      </>
+                    )}
                   </button>
                 ))}
               </div>
@@ -1819,7 +1986,6 @@ export function OrderRail({
             <div className="rail-panel" role="tabpanel" id="rail-panel-cart" aria-labelledby="rail-tab-cart" hidden={tab !== "cart"}>
               <CartPanel
                 cart={cart}
-                confirmation={confirmation}
                 user={user}
                 busy={busy}
                 onPreview={onPreview}
@@ -1829,7 +1995,7 @@ export function OrderRail({
               />
             </div>
             <div className="rail-panel" role="tabpanel" id="rail-panel-trace" aria-labelledby="rail-tab-trace" hidden={tab !== "trace"}>
-              <TracePanel trace={trace} message={lastAssistant} />
+              <TracePanel message={lastTracedMessage} />
             </div>
             <div className="rail-panel" role="tabpanel" id="rail-panel-order" aria-labelledby="rail-tab-order" hidden={tab !== "order"}>
               <OrderPanel order={order} busy={busy} onRefresh={onRefreshOrder} onCancel={onCancelOrder} />
@@ -1840,20 +2006,20 @@ export function OrderRail({
         <button
           type="button"
           className="rail-bar"
-          onClick={() => onOpenChange(!open)}
+          onClick={() => onOpenTab("cart")}
           aria-expanded={open}
           aria-controls="rail-sheet"
-          aria-label={`${open ? "Close" : "Open"} cart and order panel. ${count > 0 ? `${count} items, ${inr(total)}` : "Cart empty"}`}
+          aria-label={`Open cart. ${count > 0 ? `${count} ${count === 1 ? "item" : "items"}, ${inr(total)}` : "Cart empty"}`}
         >
           <span className="rail-bar-left">
             <Icon name="cart" size={17} />
             <span className="rail-bar-title">
               Your cart{count > 0 ? ` · ${count} ${count === 1 ? "item" : "items"} · ${inr(total)}` : ""}
             </span>
-            {count === 0 && <span className="rail-bar-meta">Empty</span>}
+            {count === 0 && <span className="rail-bar-meta"> Empty</span>}
           </span>
           <span className="rail-bar-right">
-            <Icon name={open ? "chevronDown" : "chevronUp"} size={16} />
+            <Icon name="chevronUp" size={16} />
           </span>
         </button>
       </aside>

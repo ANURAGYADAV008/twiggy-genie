@@ -196,6 +196,10 @@ async def meta() -> dict[str, Any]:
         "allergens": ["peanut", "tree_nut", "dairy", "gluten", "soy", "egg", "shellfish"],
         "high_value_limit": HIGH_VALUE_LIMIT,
         "engine": "openai" if OPENAI_API_KEY else "local",
+        "restaurants": len(seed.restaurants),
+        "dishes": len(seed.dishes),
+        "tools": ["search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"],
+        "mcp_endpoint": "/mcp",
     }
 
 
@@ -332,11 +336,13 @@ async def chat(request: Request, body: ChatRequest, user: User = Depends(get_cur
 
     user_dict = serialize_user(user)
     session_id = (body.session_id or "").strip() or f"ses-{secrets.token_hex(8)}"
-    session = get_or_create_session(session_id, user.id, title=body.message[:80])
+    initial_title = "Order action" if body.source == "action" else body.message[:80]
+    session = get_or_create_session(session_id, user.id, title=initial_title)
     history = list_chat_messages(session.id, limit=24)
     state: dict[str, Any] = dict(session.state or {})
     request_id = f"req-{secrets.token_hex(6)}"
-    add_chat_message(session.id, user.id, "user", body.message, {"request_id": request_id})
+    if body.source != "action":
+        add_chat_message(session.id, user.id, "user", body.message, {"request_id": request_id})
 
     async def event_stream() -> AsyncIterator[str]:
         first_sse_ms: float | None = None

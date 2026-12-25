@@ -731,7 +731,9 @@ def test_chat_sse_confirm_order_track_and_latency(client, seed):
         by_name.setdefault(n, []).append(d)
     text = "".join(d.get("text", "") for d in by_name.get("token", []))
     assert "confirm" in text.lower()
-    assert "R0" in text  # restaurant id shown
+    conf_rest = by_name["confirmation"][0]["restaurant_name"]
+    assert conf_rest in text
+    assert not any(rid in text for rid in ("(R0", "(R1"))  # no internal restaurant IDs in prose
     done = by_name["done"][0]
     assert done["engine"] == "local" and done["steps"] >= 2
     assert isinstance(done["tool_calls"], list) and isinstance(done["llm_calls"], list)
@@ -1632,3 +1634,66 @@ def test_mcp_cors_preflight_and_auth_preserved(client):
         json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
     )
     assert unauth.status_code == 401
+
+
+def test_action_source_drives_confirmation_without_fake_user_messages(client, seed):
+    from app.tools import get_core
+
+    token, user = eval_token(client, {"city": "Bengaluru", "diet": "veg", "allergens": []})
+    headers = {"Authorization": f"Bearer {token}"}
+    core = get_core()
+    rest = next(r for r in seed.restaurants if r["city"] == "Bengaluru" and r.get("is_open", True))
+    dish = next(d for d in seed.dishes_by_restaurant[rest["id"]] if d["veg_type"] == "veg" and d["price"] <= 400)
+    core.add_to_cart(user["id"], dish["id"], quantity=1)
+
+    r1 = client.post("/api/chat", headers=headers, json={"message": "preview my order", "session_id": "ses-act-1", "source": "action"})
+    assert r1.status_code == 200
+    assert "confirmation" in r1.text
+    assert rest["name"] in r1.text
+    assert f"({rest['id']})" not in r1.text
+    assert "confirmation link" not in r1.text.lower()
+
+    hist1 = client.get("/api/sessions/ses-act-1/messages", headers=headers).json()
+    assert hist1["state"]["pending"]["type"] == "confirm_order"
+    assert all(m["role"] != "user" for m in hist1["messages"])
+
+    r2 = client.post("/api/chat", headers=headers, json={"message": "no", "session_id": "ses-act-1", "source": "action"})
+    assert r2.status_code == 200
+    hist2 = client.get("/api/sessions/ses-act-1/messages", headers=headers).json()
+    assert hist2["state"].get("pending") is None
+    assert core.view_cart(user["id"])["item_count"] == 1
+    assert all(m["role"] != "user" for m in hist2["messages"])
+
+    r3 = client.post("/api/chat", headers=headers, json={"message": "preview my order", "session_id": "ses-act-1", "source": "action"})
+    assert r3.status_code == 200
+    r4 = client.post("/api/chat", headers=headers, json={"message": "yes", "session_id": "ses-act-1", "source": "user"})
+    assert r4.status_code == 200
+    assert "ORD-" in r4.text
+    hist4 = client.get("/api/sessions/ses-act-1/messages", headers=headers).json()
+    assert hist4["state"].get("pending") is None
+    assert sum(1 for m in hist4["messages"] if m["role"] == "user" and m["content"] == "yes") == 1
+
+
+def test_search_restaurants_top_dishes_include_prep_and_jain_fields(core, seed):
+    user = make_user(city="Bengaluru", diet="veg", allergens=["peanut"])
+    res = core.search_restaurants(user.id, city="Bengaluru", limit=5)
+    assert res["ok"] is True
+    assert res["restaurants"]
+    for rest in res["restaurants"]:
+        assert isinstance(rest.get("travel_minutes"), int) and rest["travel_minutes"] >= 5
+        for dish in rest.get("top_dishes", []):
+            assert dish.get("veg_type") == "veg"
+            assert isinstance(dish.get("jain_friendly"), bool)
+            assert isinstance(dish.get("prep_minutes"), int) and dish["prep_minutes"] > 0
+            assert isinstance(dish.get("eta_minutes"), int)
+            assert dish["eta_minutes"] >= dish["prep_minutes"] + rest["travel_minutes"]
+
+
+def test_recommend_popular_routes_to_local_planner_without_openai(monkeypatch, seed):
+    agent_mod, fake = _patch_openai(monkeypatch, [])
+    user = make_user(city="Bengaluru", diet="veg", allergens=["peanut"])
+    events, _ = asyncio.run(agent_mod.collect_agent_events(user, "recommend popular restaurants near me", {}))
+    assert len(fake.completions.requests) == 0
+    done = next(d for n, d in events if n == "done")
+    assert done["engine"] == "local"
+    assert any(n == "tool_result" and d["name"] == "search_restaurants" and d["ok"] for n, d in events)

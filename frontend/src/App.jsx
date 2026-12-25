@@ -74,6 +74,7 @@ export default function App() {
   const [confirmation, setConfirmation] = useState(null);
   const [order, setOrder] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [placing, setPlacing] = useState(false);
   const [cartBusy, setCartBusy] = useState(false);
   const [input, setInput] = useState("");
   const [notice, setNotice] = useState("");
@@ -105,9 +106,17 @@ export default function App() {
   const voiceStartRef = useRef(0);
   const speakTokenRef = useRef(0);
   const chatScrollRef = useRef(null);
+  const chatPanelRef = useRef(null);
+  const composerDockRef = useRef(null);
+  const confirmCardRef = useRef(null);
+  const placingRef = useRef(false);
   const textareaRef = useRef(null);
 
   const handleRailOpen = useCallback((next) => setRailOpen(Boolean(next)), []);
+  const openRailTab = useCallback((nextTab) => {
+    setRailTab(nextTab);
+    setRailOpen(true);
+  }, []);
 
   const clearVoiceSilenceTimer = () => {
     if (silenceTimerRef.current) {
@@ -266,8 +275,33 @@ export default function App() {
     return () => clearTimeout(id);
   }, [notice]);
 
+  // Measure composer dock height so scroll-padding-bottom keeps scrolled items clear.
+  useEffect(() => {
+    const dock = composerDockRef.current;
+    const panel = chatPanelRef.current;
+    if (!dock || !panel) return undefined;
+    const apply = () => {
+      panel.style.setProperty("--composer-dock-h", `${Math.ceil(dock.getBoundingClientRect().height)}px`);
+    };
+    apply();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(apply);
+    ro.observe(dock);
+    return () => ro.disconnect();
+  }, [user, listening, notice, cart?.items?.length, confirmation?.confirmation_id, order?.order_id]);
+
+  // Auto-scroll confirmation card fully into view when preview appears.
   useEffect(() => {
     const el = chatScrollRef.current;
+    if (confirmation && confirmCardRef.current) {
+      const reduced =
+        typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      requestAnimationFrame(() => {
+        confirmCardRef.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "end" });
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+      return;
+    }
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, confirmation]);
 
@@ -399,23 +433,35 @@ export default function App() {
   // Chat streaming
   // -------------------------------------------------------------------------
   const sendMessage = useCallback(
-    async (rawText) => {
+    async (rawText, options = {}) => {
+      const source = options?.source === "action" ? "action" : "user";
+      const actionLabel = String(options?.actionLabel || "");
+      const isConfirmAction = Boolean(options?.isConfirm);
       const text = String(rawText ?? "").trim();
-      if (!text || busy) return;
+      if (!text || busy || (isConfirmAction && placingRef.current)) return;
       stopSpeaking();
 
       const assistantId = nextId("a");
       const now = Date.now();
-      const userMsg = { id: nextId("u"), role: "user", text, ts: now };
       const assistantMsg = { id: assistantId, role: "assistant", text: "", ts: now, streaming: true, trace: [] };
 
-      setMessages((prev) => [...prev, userMsg, assistantMsg]);
+      if (source === "action") {
+        const prefix = actionLabel ? [{ id: nextId("act"), role: "action", label: actionLabel, ts: now }] : [];
+        setMessages((prev) => [...prev, ...prefix, assistantMsg]);
+      } else {
+        const userMsg = { id: nextId("u"), role: "user", text, ts: now };
+        setMessages((prev) => [...prev, userMsg, assistantMsg]);
+      }
       setTrace([]);
-      setInput("");
+      if (source !== "action") setInput("");
       setBusy(true);
+      if (isConfirmAction) {
+        placingRef.current = true;
+        setPlacing(true);
+      }
       setNotice("");
-      if (textareaRef.current) textareaRef.current.style.height = "auto";
-      // A non-affirmative reply abandons any pending confirmation shown in the rail.
+      if (source !== "action" && textareaRef.current) textareaRef.current.style.height = "auto";
+      // A non-affirmative reply or explicit action abandons any pending confirmation.
       setConfirmation((prev) => (prev && !AFFIRMATIVE_RE.test(text) ? null : prev));
 
       let fullText = "";
@@ -488,7 +534,7 @@ export default function App() {
       };
 
       try {
-        await streamChat({ message: text, sessionId, onEvent });
+        await streamChat({ message: text, sessionId, source, onEvent });
       } catch (err) {
         if (err?.status === 401 || (err instanceof ApiError && err.status === 401)) {
           logout();
@@ -499,11 +545,15 @@ export default function App() {
           streaming: false,
           text: m.text || "Sorry — I couldn't complete that request.",
           error: msg,
-          retryText: text,
+          retryText: source === "user" ? text : undefined,
         }));
         setNotice(msg);
       } finally {
         setBusy(false);
+        if (isConfirmAction) {
+          placingRef.current = false;
+          setPlacing(false);
+        }
         patchAssistant({ streaming: false });
         try {
           const c = await fetchCart();
@@ -517,7 +567,6 @@ export default function App() {
           if (latest) {
             setOrder((prev) => {
               if (!prev || prev.order_id !== latest.order_id) return latest;
-              // Keep live poll data if it's ahead of the list response.
               return prev;
             });
           }
@@ -848,8 +897,8 @@ export default function App() {
   // -------------------------------------------------------------------------
   const profileChips = useMemo(() => {
     if (!user) return [];
-    const chips = [user.city, DIET_LABELS[user.diet] || user.diet || "Any diet"];
-    (user.allergens || []).forEach((a) => chips.push(`no ${(ALLERGEN_LABELS[a] || a).toLowerCase()}`));
+    const chips = [DIET_LABELS[user.diet] || user.diet || "Any diet"];
+    (user.allergens || []).forEach((a) => chips.push(`No ${(ALLERGEN_LABELS[a] || a).toLowerCase()}`));
     if (user.budget) chips.push(inr(user.budget));
     return chips.filter(Boolean);
   }, [user]);
@@ -886,7 +935,9 @@ export default function App() {
   }
 
   const cartIsBusy = busy || cartBusy;
-  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const lastTracedMessage = [...messages]
+    .reverse()
+    .find((m) => m.role === "assistant" && !m.streaming && Array.isArray(m.trace) && m.trace.length > 0);
   const lastUser = [...messages].reverse().find((m) => m.role === "user");
   const noticeIsError = /error|failed|could not|denied|isn't supported|not supported|can't/i.test(notice);
   const firstName = String(user.name || "there").split(" ")[0];
@@ -896,19 +947,26 @@ export default function App() {
   const cartHasItems = (cart?.items || []).length > 0;
 
   let quickChips = [];
-  if (confirmation) {
-    quickChips = [
-      { key: "confirm", label: "Confirm", prompt: "yes", primary: true },
-      { key: "edit", label: "Edit", prompt: "no" },
-    ];
-  } else if (cartHasItems) {
-    quickChips = [{ key: "preview", label: "Preview order", prompt: "preview my order" }];
-  } else if (activeOrder) {
-    quickChips = [{ key: "track", label: "Track order", prompt: "track my order" }];
+  if (!confirmation) {
+    if (cartHasItems) {
+      quickChips = [{ key: "preview", label: "Preview order", action: "preview" }];
+    } else if (activeOrder) {
+      quickChips = [{ key: "track", label: "Track order", action: "track" }];
+    }
   }
 
+  const runPreviewAction = () => sendMessage("preview my order", { source: "action", actionLabel: "Order preview requested" });
+  const runClearAction = () => sendMessage("clear cart", { source: "action", actionLabel: "Cart cleared" });
+  const runConfirmAction = () => sendMessage("yes", { source: "action", actionLabel: "Order confirmed", isConfirm: true });
+  const runEditAction = () => sendMessage("no", { source: "action", actionLabel: "Editing cart" });
+  const runTrackAction = () => {
+    openRailTab("order");
+    sendMessage("track my order", { source: "action", actionLabel: "Tracking order" });
+  };
+
   const handleQuickChip = (chip) => {
-    sendMessage(chip.prompt);
+    if (chip.action === "preview") runPreviewAction();
+    else if (chip.action === "track") runTrackAction();
   };
 
   const handleMicButton = () => {
@@ -932,7 +990,7 @@ export default function App() {
               className="city-selector"
               onClick={() => setProfileOpen(true)}
               title="Change city in your profile"
-              aria-label={`City ${user.city}. Change city`}
+              aria-label={`City: ${user.city}. Change city`}
             >
               <Icon name="pin" size={14} />
               <span>{user.city}</span>
@@ -970,18 +1028,20 @@ export default function App() {
               aria-label="New chat"
             >
               <Icon name="compose" size={17} />
+              <span className="hide-sm">New chat</span>
             </button>
             <button type="button" className="icon-btn logout-btn" onClick={logout} title="Log out" aria-label="Log out">
               <Icon name="logout" size={17} />
+              <span className="hide-sm">Log out</span>
             </button>
           </div>
         </div>
       </header>
 
       <main className="workspace">
-        <section className="chat-panel" aria-label="Chat">
+        <section ref={chatPanelRef} className="chat-panel" aria-label="Chat">
           <div className="chat-scroll" ref={chatScrollRef}>
-            <div className="chat-inner">
+            <div className={`chat-inner ${messages.length === 0 ? "is-empty" : ""}`}>
               <div className="profile-chips" role="group" aria-label="Your food profile">
                 {profileChips.map((chip, i) => (
                   <button
@@ -1014,11 +1074,13 @@ export default function App() {
                   ))}
                   {confirmation && (
                     <ConfirmationCard
+                      ref={confirmCardRef}
                       confirmation={confirmation}
                       busy={cartIsBusy}
+                      placing={placing}
                       user={user}
-                      onConfirm={() => sendMessage("yes")}
-                      onDecline={() => sendMessage("no")}
+                      onConfirm={runConfirmAction}
+                      onDecline={runEditAction}
                     />
                   )}
                 </div>
@@ -1026,7 +1088,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="composer-dock">
+          <div ref={composerDockRef} className="composer-dock">
             <div className="composer-inner">
               {notice && (
                 <div className={`notice ${noticeIsError ? "notice-danger" : ""}`} role={noticeIsError ? "alert" : "status"}>
@@ -1127,7 +1189,7 @@ export default function App() {
                       sendMessage(input);
                     }
                   }}
-                  placeholder={listening ? "Listening…" : "Ask Twiggy anything..."}
+                  placeholder="Ask Twiggy anything…"
                   aria-label="Message Twiggy Genie"
                   maxLength={2000}
                 />
@@ -1142,17 +1204,16 @@ export default function App() {
         <OrderRail
           tab={railTab}
           onTab={setRailTab}
+          onOpenTab={openRailTab}
           open={railOpen}
           onOpenChange={handleRailOpen}
           cart={cart}
-          confirmation={confirmation}
           order={order}
-          trace={trace}
-          lastAssistant={lastAssistant}
+          lastTracedMessage={lastTracedMessage}
           busy={cartIsBusy}
           user={user}
-          onPreview={() => sendMessage("preview my order")}
-          onClear={() => sendMessage("clear cart")}
+          onPreview={runPreviewAction}
+          onClear={runClearAction}
           onChangeQty={handleQty}
           onRemove={handleRemove}
           onRefreshOrder={refreshOrder}

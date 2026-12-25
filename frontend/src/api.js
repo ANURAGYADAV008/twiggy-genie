@@ -80,7 +80,9 @@ export const fetchLatency = () => api("/api/metrics/latency?limit=20");
 
 // ---- SSE chat ----
 // Calls onEvent(eventName, data) for every server-sent event.
-export async function streamChat({ message, sessionId, signal, onEvent }) {
+export async function streamChat({ message, sessionId, source = "user", signal, onEvent }) {
+  const body = sessionId ? { message, session_id: sessionId } : { message };
+  if (source === "action") body.source = "action";
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: {
@@ -88,7 +90,7 @@ export async function streamChat({ message, sessionId, signal, onEvent }) {
       Accept: "text/event-stream",
       Authorization: `Bearer ${getToken()}`,
     },
-    body: JSON.stringify(sessionId ? { message, session_id: sessionId } : { message }),
+    body: JSON.stringify(body),
     signal,
   });
   if (!res.ok || !res.body) {
