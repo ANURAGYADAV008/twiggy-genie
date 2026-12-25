@@ -237,8 +237,9 @@ function sanitizeAssistantProse(text, hasResults) {
   if (hasResults) {
     const kept = lines
       .map((line) => line.trim())
-      .filter((line) => line && !MD_LIST_LINE_RE.test(line) && !MD_TABLE_LINE_RE.test(line) && !/^---+$/.test(line));
-    const joined = kept.join(" ").replace(/\s+/g, " ").trim();
+      .filter((line) => line && !MD_LIST_LINE_RE.test(line) && !MD_TABLE_LINE_RE.test(line) && !/^---+$/.test(line))
+      .map((line) => line.replace(/:\s*$/, "."));
+    const joined = kept.join(" ").replace(/\s+/g, " ").replace(/:\s+(?=[A-Z])/g, ". ").trim();
     const sentences = splitSentences(joined);
     const summaryParts = [];
     const closingParts = [];

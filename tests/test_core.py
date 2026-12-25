@@ -1606,9 +1606,10 @@ def test_hyderabad_veg_dessert_under_150_returns_nearest_alternative_184(monkeyp
     assert res["ok"] is True and res["count"] == 0
     assert res["nearest_alternative"]["price"] == 184
 
-    agent_mod, fake = _patch_openai(monkeypatch, [])
+    from app import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
     events, text = asyncio.run(agent_mod.collect_agent_events(user, "a dessert under 150", {}))
-    assert len(fake.completions.requests) == 0
     assert "₹184" in text
     assert res["nearest_alternative"]["dish_name"] in text
     assert res["nearest_alternative"]["restaurant_name"] in text
@@ -1690,19 +1691,21 @@ def test_search_restaurants_top_dishes_include_prep_and_jain_fields(core, seed):
 
 
 def test_recommend_popular_routes_to_local_planner_without_openai(monkeypatch, seed):
-    agent_mod, fake = _patch_openai(monkeypatch, [])
+    from app import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
     user = make_user(city="Bengaluru", diet="veg", allergens=["peanut"])
     events, _ = asyncio.run(agent_mod.collect_agent_events(user, "recommend popular restaurants near me", {}))
-    assert len(fake.completions.requests) == 0
     done = next(d for n, d in events if n == "done")
     assert done["engine"] == "local"
     assert any(n == "tool_result" and d["name"] == "search_restaurants" and d["ok"] for n, d in events)
 
 
 def test_named_dish_from_results_adds_exact_pav_bhaji(monkeypatch, seed):
+    from app import agent as agent_mod
     from app.tools import get_core
 
-    agent_mod, fake = _patch_openai(monkeypatch, [])
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
     core = get_core()
     user = make_user(city="Delhi", diet="veg", allergens=[])
     state: dict = {
@@ -1722,7 +1725,6 @@ def test_named_dish_from_results_adds_exact_pav_bhaji(monkeypatch, seed):
     events, text = asyncio.run(
         agent_mod.collect_agent_events(user, "add Pav Bhaji (Regular) from Dosa Cafe 21", state)
     )
-    assert len(fake.completions.requests) == 0
     cart = core.view_cart(user.id)
     assert cart["restaurant_id"] == "R021"
     assert cart["item_count"] == 1
@@ -1752,9 +1754,10 @@ def test_wrong_dish_id_with_expected_name_returns_dish_mismatch(core, seed):
 
 
 def test_existing_cart_different_restaurant_enters_mismatch_flow(monkeypatch, seed):
+    from app import agent as agent_mod
     from app.tools import get_core
 
-    agent_mod, fake = _patch_openai(monkeypatch, [])
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
     core = get_core()
     user = make_user(city="Delhi", diet="any", allergens=[])
     r_a = next(r for r in seed.restaurants if r["city"] == "Delhi" and r["is_open"] and r["id"] != "R021")
@@ -1777,7 +1780,6 @@ def test_existing_cart_different_restaurant_enters_mismatch_flow(monkeypatch, se
     _, text = asyncio.run(
         agent_mod.collect_agent_events(user, "add Pav Bhaji (Regular) from Dosa Cafe 21", state)
     )
-    assert len(fake.completions.requests) == 0
     assert state.get("pending", {}).get("type") == "replace_cart"
     assert state["pending"]["dish_id"] == "D0522"
     cart = core.view_cart(user.id)
@@ -1788,9 +1790,10 @@ def test_existing_cart_different_restaurant_enters_mismatch_flow(monkeypatch, se
 
 
 def test_chilli_paneer_allergen_authority_and_tree_nut_rejection(monkeypatch, seed):
+    from app import agent as agent_mod
     from app.tools import get_core
 
-    agent_mod, fake = _patch_openai(monkeypatch, [])
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
     core = get_core()
     user = make_user(city="Delhi", diet="veg", allergens=["tree_nut"])
     cp = next(d for d in seed.dishes if d["name"] == "Chilli Paneer" and d["restaurant_id"] == "R003")
@@ -1813,7 +1816,6 @@ def test_chilli_paneer_allergen_authority_and_tree_nut_rejection(monkeypatch, se
         ]
     }
     events, text = asyncio.run(agent_mod.collect_agent_events(user, f"add Chilli Paneer from {rest['name']}", state))
-    assert len(fake.completions.requests) == 0
     cart = core.view_cart(user.id)
     assert cart["items"][0]["dish_id"] == cp["id"]
     assert "added" in text.lower()
@@ -1827,10 +1829,11 @@ def test_chilli_paneer_allergen_authority_and_tree_nut_rejection(monkeypatch, se
 
 
 def test_suggest_safe_alternatives_calls_tool_and_stays_grounded(monkeypatch, seed):
-    agent_mod, fake = _patch_openai(monkeypatch, [])
+    from app import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
     user = make_user(city="Bengaluru", diet="veg", allergens=["peanut"])
     events, text = asyncio.run(agent_mod.collect_agent_events(user, "Suggest safe alternatives", {}))
-    assert len(fake.completions.requests) == 0
     sr = next((d for n, d in events if n == "tool_result" and d["name"] == "search_restaurants"), None)
     assert sr is not None and sr["ok"] is True
     assert sr["result"]["restaurants"]
@@ -1841,10 +1844,11 @@ def test_suggest_safe_alternatives_calls_tool_and_stays_grounded(monkeypatch, se
 
 
 def test_spicy_under_300_in_30_minutes_honours_every_per_dish_constraint(monkeypatch, seed):
-    agent_mod, fake = _patch_openai(monkeypatch, [])
+    from app import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
     user = make_user(city="Bengaluru", diet="veg", allergens=["peanut"])
     events, text = asyncio.run(agent_mod.collect_agent_events(user, "Spicy under 300 in 30 minutes", {}))
-    assert len(fake.completions.requests) == 0
     sr = next((d for n, d in events if n == "tool_result" and d["name"] == "search_restaurants"), None)
     assert sr is not None and sr["ok"] is True
     applied = sr["result"].get("applied_constraints") or []
@@ -1860,9 +1864,10 @@ def test_spicy_under_300_in_30_minutes_honours_every_per_dish_constraint(monkeyp
 
 
 def test_paneer_tikka_x3_adds_exact_quantity_three(monkeypatch, seed):
+    from app import agent as agent_mod
     from app.tools import get_core
 
-    agent_mod, fake = _patch_openai(monkeypatch, [])
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
     core = get_core()
     pt = next(d for d in seed.dishes if "Paneer Tikka" in d["name"] and d["veg_type"] == "veg" and seed.restaurant(d["restaurant_id"])["is_open"])
     rest = seed.restaurant(pt["restaurant_id"])
@@ -1882,7 +1887,6 @@ def test_paneer_tikka_x3_adds_exact_quantity_three(monkeypatch, seed):
         ]
     }
     _, text = asyncio.run(agent_mod.collect_agent_events(user, f"{pt['name']} x3", state))
-    assert len(fake.completions.requests) == 0
     cart = core.view_cart(user.id)
     assert cart["item_count"] == 3
     assert cart["items"][0]["dish_id"] == pt["id"]
@@ -1902,10 +1906,11 @@ def test_openai_grounding_and_markdown_sanitization(monkeypatch, seed):
 
 
 def test_light_jain_lunch_strict_no_desserts_no_dups_and_matching_summary(monkeypatch, seed):
-    agent_mod, fake = _patch_openai(monkeypatch, [])
+    from app import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
     user = make_user(city="Delhi", diet="any", allergens=["tree_nut"])
     events, text = asyncio.run(agent_mod.collect_agent_events(user, "get me a light jain lunch", {}))
-    assert len(fake.completions.requests) == 0
     sr = next((d for n, d in events if n == "tool_result" and d["name"] == "search_restaurants"), None)
     assert sr is not None and sr["ok"] is True
     res = sr["result"]
@@ -1973,7 +1978,9 @@ def test_peanut_chikki_exact_allergen_taxonomy_tree_nut_vs_peanut(client, monkey
     added_tn = core.add_to_cart(tn_user.id, pc["id"], 1)
     assert added_tn["ok"] is True
 
-    agent_mod, fake = _patch_openai(monkeypatch, [])
+    from app import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
     tn_chat_user = make_user(city=rest["city"], diet="any", allergens=["tree_nut"])
     state = {
         "last_results": [
@@ -1990,7 +1997,6 @@ def test_peanut_chikki_exact_allergen_taxonomy_tree_nut_vs_peanut(client, monkey
         ]
     }
     _, text_tn = asyncio.run(agent_mod.collect_agent_events(tn_chat_user, f"add Peanut Chikki from {rest['name']}", state))
-    assert len(fake.completions.requests) == 0
     assert "added" in text_tn.lower()
     assert "tree nut" not in text_tn.lower()
     assert core.view_cart(tn_chat_user.id)["items"][0]["dish_id"] == pc["id"]
@@ -2095,3 +2101,116 @@ def test_openai_enforces_jain_filter_and_replaces_mismatched_summary(monkeypatch
     assert "99 min" not in text
     assert "9 places" not in text
     assert "peanut" not in text.lower()
+
+
+def test_openai_receives_last_results_and_guards_menu_spice_claims(monkeypatch, seed):
+    rest = seed.restaurant("R017")
+    sample_dish = next(d for d in seed.dishes_by_restaurant["R017"] if int(d.get("spice_level") or 0) >= 3)
+    stream1 = _FakeStream(
+        [
+            _chunk(
+                tool_calls=[_tool_delta(0, id="call_m1", name="get_menu", arguments=json.dumps({"restaurant_id": "R017"}))],
+                finish_reason="tool_calls",
+            )
+        ]
+    )
+    stream2 = _FakeStream(
+        [
+            _chunk(
+                content="Here are some spicy Jain options available at Masala Kitchen 17: Which dish would you like?",
+                finish_reason="stop",
+            )
+        ]
+    )
+    agent_mod, fake = _patch_openai(monkeypatch, [stream1, stream2])
+    user = make_user(city=rest["city"], diet="any", allergens=[])
+    state = {
+        "last_results": [
+            {
+                "dish_id": sample_dish["id"],
+                "name": sample_dish["name"],
+                "restaurant_id": rest["id"],
+                "restaurant_name": rest["name"],
+                "price": sample_dish["price"],
+                "veg_type": sample_dish["veg_type"],
+                "jain_friendly": bool(sample_dish.get("jain_friendly")),
+                "spice_level": int(sample_dish.get("spice_level") or 0),
+                "allergens": list(sample_dish.get("allergens") or []),
+            }
+        ]
+    }
+    meter = agent_mod.LatencyMeter()
+    runner = agent_mod.ToolRunner(user.id, meter)
+
+    async def run_direct():
+        evs = []
+        async for ev in agent_mod._openai_engine(
+            agent_mod._user_dict(user), f"add this into my cart {rest['name']}", state, [], runner, meter
+        ):
+            evs.append(ev)
+        return evs
+
+    events = asyncio.run(run_direct())
+    sys_msg = fake.completions.requests[0]["messages"][0]["content"]
+    assert sample_dish["id"] in sys_msg and sample_dish["name"] in sys_msg
+    # Compact tool result preserves spice_level and jain_friendly for the model.
+    tool_payload = json.loads(fake.completions.requests[1]["messages"][-1]["content"])
+    assert "spice_level" in tool_payload["dishes"][0] and "jain_friendly" in tool_payload["dishes"][0]
+    text = "".join(d.get("text", "") for n, d in events if n == "token")
+    assert "spicy jain options" not in text.lower()
+    assert rest["name"] in text
+
+    # Colon artifact stripped when bullet lines are removed.
+    cleaned = agent_mod._sanitize_agent_prose(
+        "Here are some spicy Jain options in Pune:\n- Foo\nWould you like to order?",
+        has_cards=True,
+    )
+    assert ": " not in cleaned
+    assert cleaned == "Here are some spicy Jain options in Pune. Would you like to order?"
+
+
+def test_openai_handles_natural_queries_directly_without_regex_hijacking(monkeypatch, seed):
+    # 1) "get me a light jain lunch" goes directly to OpenAI when OPENAI_API_KEY is set,
+    #    and _enforce_query_constraints_on_search still protects diet='jain' and exclude_desserts.
+    s1 = _FakeStream(
+        [
+            _chunk(
+                tool_calls=[_tool_delta(0, id="call_oi1", name="search_restaurants", arguments='{"city": "Pune"}')],
+                finish_reason="tool_calls",
+            )
+        ]
+    )
+    s2 = _FakeStream([_chunk(content="Here are light Jain lunch options in Pune.", finish_reason="stop")])
+    agent_mod, fake = _patch_openai(monkeypatch, [s1, s2])
+    user = make_user(city="Pune", diet="any", allergens=[])
+    events, _ = asyncio.run(agent_mod.collect_agent_events(user, "get me a light jain lunch", {}))
+    assert len(fake.completions.requests) == 2
+    done = next(d for n, d in events if n == "done")
+    assert done["engine"] == "openai"
+    sr = next(d for n, d in events if n == "tool_result" and d["name"] == "search_restaurants")
+    assert sr["arguments"]["diet"] == "jain" and sr["arguments"]["exclude_desserts"] is True
+
+    # 2) Ungrounded reply with 0 tool calls forces tool_choice="required" on retry.
+    g1 = _FakeStream([_chunk(content="Try Gulab Jamun and Rasmalai from Chaat Point 23!", finish_reason="stop")])
+    g2 = _FakeStream(
+        [
+            _chunk(
+                tool_calls=[
+                    _tool_delta(0, id="call_gj", name="search_restaurants", arguments='{"city": "Pune", "query": "Gulab Jamun"}')
+                ],
+                finish_reason="tool_calls",
+            )
+        ]
+    )
+    g3 = _FakeStream([_chunk(content="Here are Gulab Jamun options in Pune.", finish_reason="stop")])
+    agent_mod2, fake2 = _patch_openai(monkeypatch, [g1, g2, g3])
+    events2, _ = asyncio.run(agent_mod2.collect_agent_events(user, "can u recomended me some Gulabjamun", {}))
+    assert fake2.completions.requests[0]["tool_choice"] == "auto"
+    assert fake2.completions.requests[1]["tool_choice"] == "required"
+    assert any(n == "tool_result" and d["name"] == "search_restaurants" and d["ok"] for n, d in events2)
+
+    # 3) _parse_named_add cleanly strips "of quantity of 6".
+    parsed = agent_mod2._parse_named_add("Gulab Jamun (Large) of quantity of 6", {})
+    assert parsed is not None
+    assert parsed["dish_query"] == "Gulab Jamun (Large)"
+    assert parsed["quantity"] == 6
