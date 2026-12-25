@@ -866,30 +866,34 @@ function buildResultsModel(trace) {
       lastSearch = t;
     }
   }
+  const canonicalSearch = lastSearch;
+  // ONE canonical result set per turn:
+  // If search_restaurants returned restaurants, use ONLY that canonical set (last search wins, capped at 5).
+  // Attach get_menu data only for restaurants already in that set; do not append extra places.
   const restaurants = [];
   const seen = new Set();
   const add = (r) => {
-    if (!r || !r.id || seen.has(r.id)) return;
+    if (!r || !r.id || seen.has(r.id) || restaurants.length >= INITIAL_CARD_LIMIT) return;
     seen.add(r.id);
     const menuRest = menus[r.id]?.restaurant || {};
     restaurants.push({
       ...menuRest,
       ...r,
       eta_minutes: r.eta_minutes ?? menuRest.eta_minutes,
+      travel_minutes: r.travel_minutes ?? menuRest.travel_minutes,
       is_open: r.is_open ?? menuRest.is_open,
     });
   };
-  if (lastSearch) {
-    for (const r of lastSearch.result.restaurants) add(r);
+  if (canonicalSearch && Array.isArray(canonicalSearch.result.restaurants) && canonicalSearch.result.restaurants.length > 0) {
+    for (const r of canonicalSearch.result.restaurants) add(r);
+  } else {
+    for (const menu of Object.values(menus)) {
+      add(menu.restaurant);
+    }
   }
-  for (const menu of Object.values(menus)) {
-    add(menu.restaurant);
-  }
-  // The filter line is shown only when we can prove the applied filters from
-  // real tool arguments: a search call, or a single filtered get_menu call.
   let filterArgs = null;
-  if (lastSearch) {
-    filterArgs = lastSearch.arguments || {};
+  if (canonicalSearch) {
+    filterArgs = canonicalSearch.arguments || {};
   } else if (menuCalls.length === 1 && hasEffectiveFilters(menuCalls[0].arguments)) {
     filterArgs = menuCalls[0].arguments;
   }
@@ -898,8 +902,11 @@ function buildResultsModel(trace) {
     menus,
     args: filterArgs,
     filterArgs,
-    appliedConstraints: Array.isArray(lastSearch?.result?.applied_constraints) ? lastSearch.result.applied_constraints : null,
-    city: lastSearch?.result?.city || "",
+    appliedConstraints: Array.isArray(canonicalSearch?.result?.applied_constraints) ? canonicalSearch.result.applied_constraints : null,
+    relaxedConstraint: canonicalSearch?.result?.relaxed_constraint || null,
+    relaxationNote: canonicalSearch?.result?.relaxation_note || "",
+    serverSummary: canonicalSearch?.result?.summary || "",
+    city: canonicalSearch?.result?.city || "",
   };
 }
 
@@ -929,31 +936,103 @@ function sortMenuDishes(dishes, closed) {
   });
 }
 
+function normDishName(name) {
+  return String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function dishFamilyName(dish) {
+  if (dish?.family) return String(dish.family).trim();
+  return String(dish?.name || "").replace(/\s*\((Combo|Regular|Large|Special)\)\s*$/i, "").trim();
+}
+
+function computeDishEta(dish, restaurant) {
+  const travel = Number(restaurant?.travel_minutes);
+  const prep = Number(dish?.prep_minutes);
+  const rawEta = Number(dish?.eta_minutes);
+  if (Number.isFinite(prep) && Number.isFinite(travel) && travel > 0) {
+    const computed = Math.round(prep + travel);
+    return Number.isFinite(rawEta) && rawEta > 0 ? Math.max(Math.round(rawEta), computed) : computed;
+  }
+  if (Number.isFinite(rawEta) && rawEta > 0) return Math.round(rawEta);
+  const restEta = Number(restaurant?.eta_minutes);
+  return Number.isFinite(restEta) && restEta > 0 ? Math.round(restEta) : null;
+}
+
+function isDishAddable(dish, closed) {
+  if (closed) return false;
+  if (typeof dish?.can_add === "boolean") return dish.can_add;
+  const reasons = Array.isArray(dish?.unsafe_reasons) ? dish.unsafe_reasons.filter(Boolean) : [];
+  return dish?.safe_for_user !== false && reasons.length === 0;
+}
+
+function compareDishForDedupe(a, b, closed) {
+  const aa = isDishAddable(a, closed) ? 0 : 1;
+  const ba = isDishAddable(b, closed) ? 0 : 1;
+  if (aa !== ba) return aa - ba;
+  const pa = Number(a.price ?? 999999);
+  const pb = Number(b.price ?? 999999);
+  if (pa !== pb) return pa - pb;
+  const ra = Number(a.rating || 0);
+  const rb = Number(b.rating || 0);
+  if (rb !== ra) return rb - ra;
+  const ea = Number(a.eta_minutes ?? 999);
+  const eb = Number(b.eta_minutes ?? 999);
+  if (ea !== eb) return ea - eb;
+  return String(a.id || a.dish_id || "").localeCompare(String(b.id || b.dish_id || ""));
+}
+
 function pickDishes(restaurant, menu, closed) {
   let source = [];
-  if (menu && Array.isArray(menu.dishes) && menu.dishes.length > 0) {
-    source = sortMenuDishes(menu.dishes, closed).map((d) => ({
-      ...d,
-      id: d.id || d.dish_id,
-      dish_id: d.dish_id || d.id,
-    }));
-  } else if (Array.isArray(restaurant.top_dishes)) {
+  if (Array.isArray(restaurant.top_dishes) && restaurant.top_dishes.length > 0) {
     source = restaurant.top_dishes.map((d) => ({
       ...d,
       id: d.dish_id || d.id,
       dish_id: d.dish_id || d.id,
     }));
+  } else if (menu && Array.isArray(menu.dishes) && menu.dishes.length > 0) {
+    source = menu.dishes.map((d) => ({
+      ...d,
+      id: d.id || d.dish_id,
+      dish_id: d.dish_id || d.id,
+    }));
   }
-  const seen = new Set();
-  const out = [];
+  // 1) Dedupe by dish_id
+  const byId = new Map();
   for (const d of source) {
-    const key = String(d.id || d.name || "").toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(d);
-    if (out.length >= 3) break;
+    const id = String(d.id || d.dish_id || "").toLowerCase();
+    if (!id || byId.has(id)) continue;
+    byId.set(id, d);
   }
-  return out;
+  // 2) Dedupe identical normalized full dish names -> keep cheapest (addable first)
+  const byName = new Map();
+  for (const d of byId.values()) {
+    const key = normDishName(d.name);
+    if (!key) continue;
+    const prev = byName.get(key);
+    if (!prev || compareDishForDedupe(d, prev, closed) < 0) {
+      byName.set(key, d);
+    }
+  }
+  const ranked = sortMenuDishes(Array.from(byName.values()), closed);
+  // 3) Prefer distinct dish families first for the 3-dish cap; fill with distinctly named variants if needed.
+  const picked = [];
+  const seenFamilies = new Set();
+  const leftovers = [];
+  for (const d of ranked) {
+    const fam = normDishName(dishFamilyName(d));
+    if (fam && !seenFamilies.has(fam)) {
+      seenFamilies.add(fam);
+      picked.push(d);
+      if (picked.length >= 3) return picked;
+    } else {
+      leftovers.push(d);
+    }
+  }
+  for (const d of leftovers) {
+    picked.push(d);
+    if (picked.length >= 3) break;
+  }
+  return picked;
 }
 
 // Provable filter summary built from real tool arguments + the saved profile.
@@ -983,25 +1062,23 @@ function safetyFilters(args, user) {
   return parts;
 }
 
-function DishRow({ dish: d, restEta, travelMinutes, closed, cartItems, user, busy, onAddDish, onChangeQty }) {
+function DishRow({ dish: d, restaurant, closed, cartItems, user, busy, onAddDish, onChangeQty }) {
   const dishId = d.id || d.dish_id;
   const cartItem = cartItems.find((i) => i.dish_id === dishId);
   const reasons = Array.isArray(d.unsafe_reasons) ? d.unsafe_reasons.filter(Boolean) : [];
-  const unsafe = d.safe_for_user === false || reasons.length > 0;
-  const blocked = closed || unsafe;
+  const addable = isDishAddable(d, closed);
+  const blocked = !addable;
   const reasonText = closed
     ? "Restaurant is closed"
-    : reasons.length
-      ? sentenceCase(reasons.slice(0, 2).join(" · "))
-      : "Not safe for your profile";
+    : d.block_reason
+      ? sentenceCase(d.block_reason)
+      : reasons.length
+        ? sentenceCase(reasons.slice(0, 2).join(" · "))
+        : "Not safe for your profile";
   const rating = Number(d.rating);
   const rawPrep = d.prep_minutes;
   const prep = rawPrep !== undefined && rawPrep !== null && Number.isFinite(Number(rawPrep)) ? Math.round(Number(rawPrep)) : null;
-  const rawEta = d.eta_minutes ?? restEta;
-  const etaVal = rawEta !== undefined && rawEta !== null && Number.isFinite(Number(rawEta)) ? Math.round(Number(rawEta)) : null;
-  const minConsistentEta =
-    prep !== null && Number.isFinite(Number(travelMinutes)) ? prep + Math.round(Number(travelMinutes)) : null;
-  const displayEta = etaVal !== null && minConsistentEta !== null ? Math.max(etaVal, minConsistentEta) : etaVal;
+  const displayEta = computeDishEta(d, restaurant);
   const allergens = Array.isArray(d.allergens) ? d.allergens : null;
   const quantity = cartItem ? cartItem.quantity ?? cartItem.qty ?? 1 : 0;
 
@@ -1015,8 +1092,9 @@ function DishRow({ dish: d, restEta, travelMinutes, closed, cartItems, user, bus
   const spiceTag = Number.isFinite(spice) && spice > 0 ? `spice ${Math.round(spice)}/5` : "";
   const dietTag = dietTagLabel(d.veg_type);
   const showJainBadge = Boolean(d.jain_friendly) && d.veg_type !== "jain";
+  const showDessertBadge = Boolean(d.is_dessert);
   const freeTags = [];
-  if (allergens && !unsafe) {
+  if (allergens && !blocked) {
     const presentSet = new Set(allergens.map((a) => String(a || "").toLowerCase()));
     for (const rawA of user?.allergens || []) {
       const key = String(rawA || "").toLowerCase();
@@ -1035,21 +1113,25 @@ function DishRow({ dish: d, restEta, travelMinutes, closed, cartItems, user, bus
           <span className="dish-name">{d.name}</span>
         </div>
         {metaParts.length > 0 && <p className="dish-meta">{metaParts.join(" · ")}</p>}
-        {(dietTag || showJainBadge || spiceTag || freeTags.length > 0 || (allergens && allergens.length > 0)) && (
+        {(dietTag || showJainBadge || showDessertBadge || spiceTag || freeTags.length > 0 || (allergens && allergens.length > 0)) && (
           <div className="dish-tags">
             {dietTag && <span className={`dish-tag ${d.veg_type === "veg" || d.veg_type === "jain" ? "tag-safe" : ""}`}>{dietTag}</span>}
             {showJainBadge && <span className="dish-tag tag-safe">jain</span>}
+            {showDessertBadge && <span className="dish-tag">dessert</span>}
             {spiceTag && <span className="dish-tag">{spiceTag}</span>}
             {freeTags.map((tag) => (
               <span key={tag} className="dish-tag tag-safe">
                 {tag}
               </span>
             ))}
-            {(allergens || []).map((a) => (
-              <span key={a} className="dish-tag tag-allergen" title={`Contains ${(ALLERGEN_LABELS[a] || a).toLowerCase()}`}>
-                {(ALLERGEN_LABELS[a] || a).toLowerCase()}
-              </span>
-            ))}
+            {(allergens || []).map((a) => {
+              const label = (ALLERGEN_LABELS[a] || a).toLowerCase();
+              return (
+                <span key={a} className="dish-tag tag-allergen" title={`Contains ${label}`}>
+                  contains {label}
+                </span>
+              );
+            })}
           </div>
         )}
         {blocked && !cartItem && <p className="dish-reason">{reasonText}</p>}
@@ -1084,17 +1166,7 @@ function DishRow({ dish: d, restEta, travelMinutes, closed, cartItems, user, bus
 }
 
 function formatRestaurantEta(restaurant, dishes) {
-  const travel = Number(restaurant?.travel_minutes);
-  const etas = dishes
-    .map((d) => {
-      const e = Number(d.eta_minutes);
-      const p = Number(d.prep_minutes);
-      if (Number.isFinite(p) && Number.isFinite(travel) && travel > 0) {
-        return Number.isFinite(e) ? Math.max(Math.round(e), Math.round(p + travel)) : Math.round(p + travel);
-      }
-      return Number.isFinite(e) ? Math.round(e) : null;
-    })
-    .filter((v) => v !== null && v > 0);
+  const etas = dishes.map((d) => computeDishEta(d, restaurant)).filter((v) => v !== null && v > 0);
   if (etas.length > 0) {
     const minEta = Math.min(...etas);
     const maxEta = Math.max(...etas);
@@ -1107,20 +1179,65 @@ function formatRestaurantEta(restaurant, dishes) {
   return "";
 }
 
-function RestaurantCard({ restaurant: r, dishes, closed, cartItems, user, busy, onAddDish, onChangeQty }) {
+function buildDeterministicSummary(model, user) {
+  if (!model || !model.restaurants || model.restaurants.length === 0) return "";
+  if (model.serverSummary) return model.serverSummary;
+  const shown = model.restaurants.slice(0, INITIAL_CARD_LIMIT);
+  const filters =
+    model.appliedConstraints && model.appliedConstraints.length > 0
+      ? model.appliedConstraints
+      : provableResultFilters(model.filterArgs, user, shown, model.menus);
+  const etas = [];
+  for (const r of shown) {
+    const closed = r.is_open === false || model.menus[r.id]?.restaurant?.is_open === false;
+    const dishes = pickDishes(r, model.menus[r.id], closed);
+    for (const d of dishes) {
+      const e = computeDishEta(d, r);
+      if (e !== null && e > 0) etas.push(e);
+    }
+  }
+  const n = shown.length;
+  const noun = n === 1 ? "place" : "places";
+  const city = model.city || shown[0]?.city || "";
+  const cityClause = city ? ` in ${city}` : "";
+  const filterClause = filters.length > 0 ? ` with ${filters.join(", ")}` : "";
+  const etaClause =
+    etas.length > 0
+      ? Math.min(...etas) === Math.max(...etas)
+        ? ` ETA ${Math.min(...etas)} min.`
+        : ` ETA ${Math.min(...etas)}–${Math.max(...etas)} min.`
+      : "";
+  const base = `${n} ${noun}${cityClause}${filterClause}.${etaClause}`;
+  return model.relaxationNote ? `${base} ${model.relaxationNote}` : base;
+}
+
+const RestaurantCard = React.memo(function RestaurantCard({
+  restaurant: r,
+  dishes,
+  closed,
+  cartItems,
+  user,
+  busy,
+  onAddDish,
+  onChangeQty,
+}) {
   const rating = Number(r.rating);
   const etaLabel = formatRestaurantEta(r, dishes);
   const meta = [];
   if (r.cuisine) meta.push(r.cuisine);
   if (Number.isFinite(rating) && rating > 0) meta.push(`${rating.toFixed(1)} rating`);
   if (etaLabel) meta.push(etaLabel);
+  const dessertOnly = Boolean(r.dessert_only) || (dishes.length > 0 && dishes.every((d) => Boolean(d.is_dessert)));
 
   return (
     <article className={`rest-card ${closed ? "is-closed" : ""}`}>
       <header className="rest-head">
         <div className="rest-title-row">
           <h3 className="rest-name">{r.name}</h3>
-          <span className={`badge ${closed ? "badge-closed" : "badge-open"}`}>{closed ? "Closed" : "Open"}</span>
+          <div className="rest-badges">
+            {dessertOnly && <span className="badge badge-dessert">Dessert-only</span>}
+            <span className={`badge ${closed ? "badge-closed" : "badge-open"}`}>{closed ? "Closed" : "Open"}</span>
+          </div>
         </div>
         {meta.length > 0 && <p className="rest-meta">{meta.join(" · ")}</p>}
       </header>
@@ -1130,8 +1247,7 @@ function RestaurantCard({ restaurant: r, dishes, closed, cartItems, user, busy, 
             <DishRow
               key={d.id || d.name}
               dish={d}
-              restEta={r.eta_minutes}
-              travelMinutes={r.travel_minutes}
+              restaurant={r}
               closed={closed}
               cartItems={cartItems}
               user={user}
@@ -1146,7 +1262,7 @@ function RestaurantCard({ restaurant: r, dishes, closed, cartItems, user, busy, 
       )}
     </article>
   );
-}
+});
 
 function provableResultFilters(args, user, shownRestaurants, menus) {
   const raw = safetyFilters(args, user);
@@ -1169,7 +1285,21 @@ function provableResultFilters(args, user, shownRestaurants, menus) {
   });
 }
 
-export function StructuredResults({ trace, cart, busy, user, onAddDish, onChangeQty }) {
+function buildResultsHeading(count, filters, query, relaxedConstraint) {
+  const placeLabel = `${count} ${count === 1 ? "place" : "places"}`;
+  const parts = [placeLabel];
+  if (filters.length > 0) {
+    parts.push(...filters);
+  } else if (query) {
+    parts.push(`matching “${query}”`);
+  }
+  if (relaxedConstraint) {
+    parts.push(`relaxed: ${relaxedConstraint}`);
+  }
+  return parts.join(" · ");
+}
+
+export function StructuredResults({ trace, cart, busy, user, streaming = false, hasSummary = false, onAddDish, onChangeQty }) {
   const model = useMemo(() => buildResultsModel(trace), [trace]);
   if (model.restaurants.length === 0) return null;
 
@@ -1178,10 +1308,25 @@ export function StructuredResults({ trace, cart, busy, user, onAddDish, onChange
     model.appliedConstraints && model.appliedConstraints.length > 0
       ? model.appliedConstraints
       : provableResultFilters(model.filterArgs, user, shown, model.menus);
+  const heading = buildResultsHeading(shown.length, filters, model.filterArgs?.query || "", model.relaxedConstraint);
   const cartItems = cart?.items || [];
 
   return (
     <div className="results">
+      <div className="results-head">
+        <p className="results-heading">{heading}</p>
+        {streaming && !hasSummary && (
+          <span className="results-working" role="status">
+            <i className="live-dot" aria-hidden="true" />
+            Checking details…
+          </span>
+        )}
+      </div>
+      {model.relaxationNote && (
+        <p className="results-relaxation" role="status">
+          {model.relaxationNote}
+        </p>
+      )}
       <div className="rest-list">
         {shown.map((r) => {
           const menu = model.menus[r.id];
@@ -1202,11 +1347,6 @@ export function StructuredResults({ trace, cart, busy, user, onAddDish, onChange
           );
         })}
       </div>
-      {filters.length > 0 && (
-        <p className="results-safety">
-          <strong>Filtered for:</strong> {filters.join(" · ")}
-        </p>
-      )}
     </div>
   );
 }
@@ -1405,6 +1545,21 @@ export function ActionChip({ label }) {
   );
 }
 
+function resolveStatusStep(message, trace, hasResults) {
+  const runningTool = trace.find((t) => t.running);
+  if (runningTool) {
+    if (runningTool.name === "search_restaurants" || runningTool.name === "get_menu") {
+      return "Searching restaurants…";
+    }
+    return `Running ${runningTool.name}…`;
+  }
+  if (hasResults) return "Checking allergens and budget…";
+  if (message.expectsCards) {
+    return trace.length > 0 ? "Checking allergens and budget…" : "Searching restaurants…";
+  }
+  return message.status || "Thinking…";
+}
+
 export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQty, onRetry }) {
   if (message.role === "action") {
     return <ActionChip label={message.label} />;
@@ -1423,15 +1578,28 @@ export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQt
     );
   }
 
-  const trace = message.trace || [];
+  // Scope tool results strictly to this assistant message id — never pull from prior turns.
+  const trace = useMemo(
+    () => (message.trace || []).filter((t) => !t.messageId || t.messageId === message.id),
+    [message.trace, message.id]
+  );
   const streaming = Boolean(message.streaming);
-  const hasResults = traceHasResults(trace);
+  const resultsModel = useMemo(() => buildResultsModel(trace), [trace]);
+  const hasResults = resultsModel.restaurants.length > 0;
   const prose = useMemo(() => sanitizeAssistantProse(message.text, hasResults), [message.text, hasResults]);
-  const hasSummary = Boolean(prose.summary);
+  const deterministicSummary = useMemo(
+    () => (hasResults ? buildDeterministicSummary(resultsModel, user) : ""),
+    [hasResults, resultsModel, user]
+  );
+  // In settled state with cards, summary MUST always render above cards.
+  const effectiveSummary = prose.summary || (!streaming && hasResults ? deterministicSummary : "");
+  const hasSummary = Boolean(effectiveSummary);
   const hasClosing = Boolean(prose.closing);
-  const runningTool = trace.find((t) => t.running);
-  const statusText = runningTool ? `Running ${runningTool.name}…` : message.status || "Thinking…";
-  const showSkeleton = useDelayedFlag(streaming && !hasResults && !hasSummary, 600);
+  const expectsCardArea = Boolean(message.expectsCards) || hasResults || trace.some((t) => t.name === "search_restaurants" || t.name === "get_menu");
+  const statusText = resolveStatusStep(message, trace, hasResults);
+  const showDelayedSkeleton = useDelayedFlag(streaming && !hasResults && !hasSummary && !expectsCardArea, 600);
+  const showSkeletonCards = streaming && !hasResults && (expectsCardArea || showDelayedSkeleton);
+  const reserveSummarySlot = expectsCardArea || hasSummary || streaming;
 
   return (
     <div className="msg msg-assistant">
@@ -1439,20 +1607,19 @@ export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQt
         <Icon name="leaf" size={14} strokeWidth={2} />
       </span>
       <div className="msg-body">
-        {streaming && !hasSummary && (
-          <div className="msg-wait">
-            <span className="msg-status" role="status">
-              <i className="live-dot" aria-hidden="true" />
-              {statusText}
-            </span>
-            {showSkeleton && !hasResults && <SkeletonResults />}
-          </div>
-        )}
-
-        {hasSummary && (
-          <div className={`msg-text ${hasResults ? "is-summary" : ""}`}>
-            <RichText text={prose.summary} />
-            {streaming && !hasClosing && <span className="caret" aria-hidden="true" />}
+        {reserveSummarySlot && (
+          <div className={`msg-summary-slot ${expectsCardArea ? "is-reserved" : ""}`}>
+            {hasSummary ? (
+              <div className={`msg-text ${hasResults ? "is-summary" : ""}`}>
+                <RichText text={effectiveSummary} />
+                {streaming && !hasClosing && <span className="caret" aria-hidden="true" />}
+              </div>
+            ) : streaming ? (
+              <span className="msg-status" role="status">
+                <i className="live-dot" aria-hidden="true" />
+                {statusText}
+              </span>
+            ) : null}
           </div>
         )}
 
@@ -1462,12 +1629,7 @@ export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQt
           </p>
         )}
 
-        {streaming && hasSummary && (
-          <div className="msg-status" role="status">
-            <i className="live-dot" aria-hidden="true" />
-            {statusText}
-          </div>
-        )}
+        {showSkeletonCards && <SkeletonResults />}
 
         {hasResults && (
           <StructuredResults
@@ -1475,16 +1637,11 @@ export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQt
             cart={cart}
             busy={busy}
             user={user}
+            streaming={streaming}
+            hasSummary={hasSummary}
             onAddDish={onAddDish}
             onChangeQty={onChangeQty}
           />
-        )}
-
-        {hasClosing && (
-          <p className="msg-closing">
-            <RichText text={prose.closing} />
-            {streaming && <span className="caret" aria-hidden="true" />}
-          </p>
         )}
 
         {message.error && (
@@ -1507,6 +1664,13 @@ export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQt
               totalMs={message.t_total_ms}
             />
           </div>
+        )}
+
+        {hasClosing && (
+          <p className="msg-closing">
+            <RichText text={prose.closing} />
+            {streaming && <span className="caret" aria-hidden="true" />}
+          </p>
         )}
       </div>
     </div>

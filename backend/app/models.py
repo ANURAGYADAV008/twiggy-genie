@@ -238,6 +238,7 @@ class SearchRestaurantsArgs(ToolArgs):
     max_price: int | None = Field(default=None, description="Maximum dish price in rupees.")
     min_spice_level: int | None = Field(default=None, ge=1, le=5, description="Minimum per-dish spice level (1-5). Use 3 for spicy.")
     min_rating: float | None = Field(default=None, description="Minimum restaurant rating (0-5).")
+    exclude_desserts: bool = Field(default=False, description="When true, exclude dessert dishes (use for meal searches like light lunch).")
     open_only: bool = Field(default=True, description="Only include restaurants that are currently open.")
     limit: int = Field(default=8, ge=1, le=50, description="Maximum number of restaurants to return.")
 

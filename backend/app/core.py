@@ -38,7 +38,7 @@ from .store import (
 ORDER_FLOW = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
 # Cumulative step thresholds for each status (in units of ORDER_STEP_SECONDS).
 ORDER_STEP_THRESHOLDS = {"PLACED": 0, "ACCEPTED": 1, "PREPARING": 2, "OUT_FOR_DELIVERY": 4, "DELIVERED": 6}
-DESSERT_FAMILIES = {"Gulab Jamun", "Rasmalai", "Fruit Custard", "Chocolate Brownie", "Peanut Chikki"}
+DESSERT_FAMILIES = flt.DESSERT_FAMILIES
 
 
 def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
@@ -235,6 +235,7 @@ class CommerceCore:
         max_price: int | None = None,
         min_spice_level: int | None = None,
         min_rating: float | None = None,
+        exclude_desserts: bool = False,
         open_only: bool = True,
         limit: int = 8,
     ) -> dict[str, Any]:
@@ -261,6 +262,7 @@ class CommerceCore:
             max_price=max_price,
             min_spice_level=min_spice_level,
             min_rating=min_rating,
+            exclude_desserts=exclude_desserts,
             open_only=open_only,
             lat=lat,
             lng=lng,
@@ -274,6 +276,40 @@ class CommerceCore:
             profile_diet=user.diet,
             profile_allergens=user.allergens,
         )
+        relaxed_constraint: str | None = None
+        relaxation_note: str | None = None
+        effective_exclude_desserts = bool(exclude_desserts)
+        # If meal-only search yields 0 places, keep diet/allergens STRICT and allow Jain/safe desserts clearly labelled.
+        if effective_exclude_desserts and not results:
+            fallback_results = flt.search_restaurants_list(
+                self.seed.restaurants,
+                self.seed.dishes,
+                city=search_city,
+                query=query,
+                cuisine=cuisine,
+                diet=diet,
+                allergens=allergens,
+                max_eta_minutes=max_eta_minutes,
+                max_price=max_price,
+                min_spice_level=min_spice_level,
+                min_rating=min_rating,
+                exclude_desserts=False,
+                open_only=open_only,
+                lat=lat,
+                lng=lng,
+                limit=limit,
+                profile_diet=user.diet,
+                profile_allergens=user.allergens,
+            )
+            if fallback_results:
+                results = fallback_results
+                effective_exclude_desserts = False
+                relaxed_constraint = "no desserts"
+                relaxation_note = (
+                    f"No meal-only options matched; relaxed no desserts while keeping "
+                    f"{flt.DIET_LABELS.get(eff_diet, eff_diet)} and allergen filters strict."
+                )
+
         applied_constraints: list[str] = []
         if eff_diet and eff_diet != "any":
             applied_constraints.append(flt.DIET_LABELS.get(eff_diet, eff_diet))
@@ -281,6 +317,8 @@ class CommerceCore:
             applied_constraints.append(f"no {a.replace('_', ' ')}")
         if cuisine:
             applied_constraints.append(cuisine)
+        if effective_exclude_desserts:
+            applied_constraints.append("no desserts")
         if min_spice_level is not None:
             applied_constraints.append(f"spice ≥ {int(min_spice_level)}/5")
         if max_price is not None:
@@ -290,8 +328,13 @@ class CommerceCore:
         if min_rating is not None:
             applied_constraints.append(f"rating ≥ {float(min_rating):.1f}")
 
+        if results and len(results) < 3 and (eff_diet == "jain" or effective_exclude_desserts) and not relaxation_note:
+            kept_label = ", ".join(applied_constraints) if applied_constraints else "your filters"
+            relaxation_note = (
+                f"Fewer than 3 places qualified under {kept_label} — showing {len(results)}."
+            )
+
         nearest_alternative: dict[str, Any] | None = None
-        relaxed_constraint: str | None = None
         if not results:
             relax_checks = [
                 ("ETA", dict(max_eta_minutes=None, max_price=max_price, min_spice_level=min_spice_level)),
@@ -314,6 +357,7 @@ class CommerceCore:
                     diet=diet,
                     allergens=allergens,
                     min_rating=min_rating,
+                    exclude_desserts=exclude_desserts,
                     open_only=open_only,
                     lat=lat,
                     lng=lng,
@@ -324,6 +368,7 @@ class CommerceCore:
                 )
                 if relaxed_hits:
                     relaxed_constraint = label
+                    relaxation_note = f"No exact matches — relaxing {label} finds safe options."
                     td = (relaxed_hits[0].get("top_dishes") or [None])[0]
                     if td:
                         nearest_alternative = {
@@ -365,13 +410,20 @@ class CommerceCore:
                         "eta_minutes": eta,
                     }
 
+        summary = flt.summarize_search_results(
+            results,
+            city=search_city,
+            applied_constraints=applied_constraints,
+            relaxation_note=relaxation_note,
+        )
         out: dict[str, Any] = {
             "ok": True,
             "city": search_city,
             "count": len(results),
             "restaurants": results,
             "applied_constraints": applied_constraints,
-            "message": f"Found {len(results)} restaurant(s) in {search_city}."
+            "summary": summary,
+            "message": summary
             if results
             else (
                 f"No open restaurants matched in {search_city}"
@@ -386,6 +438,8 @@ class CommerceCore:
         }
         if relaxed_constraint is not None:
             out["relaxed_constraint"] = relaxed_constraint
+        if relaxation_note is not None:
+            out["relaxation_note"] = relaxation_note
         if nearest_alternative is not None:
             out["nearest_alternative"] = nearest_alternative
         return out
@@ -469,7 +523,9 @@ class CommerceCore:
             if len(dishes) >= max(1, int(limit or 100)):
                 break
         rest_pub = flt.restaurant_public(rest)
-        rest_pub["eta_minutes"] = flt.delivery_minutes(rest, lat, lng)
+        travel_min = flt.delivery_minutes(rest, lat, lng)
+        rest_pub["travel_minutes"] = travel_min
+        rest_pub["eta_minutes"] = min(d["eta_minutes"] for d in dishes) if dishes else travel_min
         return {
             "ok": True,
             "restaurant": rest_pub,
@@ -598,15 +654,16 @@ class CommerceCore:
                 _, cart_data = self._build_cart(db, user_id)
             return self._cart_response({"cart": cart_data, "removed": {"dish_id": dish["id"], "name": dish["name"]}})
 
-        if not rest.get("is_open", True):
-            return _error(
-                "RESTAURANT_CLOSED",
-                f"{rest['name']} ({rest['id']}) is currently closed and cannot take orders.",
-                restaurant_id=rest["id"],
-            )
-
-        conflicts = flt.dish_conflicts(dish, user.diet, user.allergens)
-        if conflicts:
+        can_add, _, conflicts = flt.evaluate_dish_addability(
+            dish, rest, diet=user.diet, allergens=user.allergens
+        )
+        if not can_add:
+            if not rest.get("is_open", True):
+                return _error(
+                    "RESTAURANT_CLOSED",
+                    f"{rest['name']} ({rest['id']}) is currently closed and cannot take orders.",
+                    restaurant_id=rest["id"],
+                )
             return _error(
                 "UNSAFE_ITEM",
                 f"I can't add {dish['name']} ({dish['id']}) to your cart: it is not safe for your profile ({'; '.join(conflicts)}).",

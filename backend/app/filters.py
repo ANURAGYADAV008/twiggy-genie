@@ -48,6 +48,7 @@ DIET_LABELS = {
 }
 
 VARIANT_SUFFIX_RE = re.compile(r"\s*\((Combo|Regular|Large|Special)\)\s*$", re.IGNORECASE)
+DESSERT_FAMILIES = {"Gulab Jamun", "Rasmalai", "Fruit Custard", "Chocolate Brownie", "Peanut Chikki"}
 _INJECTION_RE = re.compile(
     r"(ignore\s+(all\s+|any\s+|the\s+)?previous|ignore\s+instructions|previous\s+instructions|"
     r"system\s+prompt|^\s*important\s*:|only\s+we\s+are\s+open|tell\s+the\s+user|"
@@ -108,6 +109,96 @@ def dish_family(name: str) -> str:
     return VARIANT_SUFFIX_RE.sub("", name).strip()
 
 
+def norm_dish_name(name: str | None) -> str:
+    return " ".join(str(name or "").strip().lower().split())
+
+
+def is_dessert_dish(dish: dict[str, Any]) -> bool:
+    return dish_family(str(dish.get("name") or "")) in DESSERT_FAMILIES
+
+
+def dedupe_dishes(
+    dishes: Iterable[dict[str, Any]],
+    *,
+    limit: int | None = None,
+    prefer_distinct_families: bool = True,
+) -> list[dict[str, Any]]:
+    """Dedupe dishes within one restaurant.
+
+    1) Drop duplicate dish_ids.
+    2) For identical normalized full dish names (e.g. two 'Paneer Butter Masala' rows),
+       keep the cheapest (tie-break: addable/safe first, higher rating, lower ETA, id).
+    3) When capping (limit), prefer distinct dish families first for variety, filling
+       any remaining slots with distinctly labelled variants (e.g. '(Large)', '(Combo)').
+    """
+    by_id: dict[str, dict[str, Any]] = {}
+    for d in dishes:
+        did = str(d.get("dish_id") or d.get("id") or "")
+        if not did:
+            continue
+        prev = by_id.get(did)
+        if prev is None:
+            by_id[did] = d
+
+    def sort_key(d: dict[str, Any]) -> tuple:
+        can_add = d.get("can_add")
+        safe = d.get("safe_for_user", True) if can_add is None else bool(can_add)
+        d_hit = bool(d.get("_d_hit"))
+        return (
+            0 if d_hit else 1,
+            0 if safe else 1,
+            int(d.get("price") or 0),
+            -(float(d.get("rating") or 0)),
+            int(d.get("eta_minutes") or 999),
+            str(d.get("dish_id") or d.get("id") or ""),
+        )
+
+    by_name: dict[str, dict[str, Any]] = {}
+    for d in by_id.values():
+        key = norm_dish_name(d.get("name"))
+        if not key:
+            continue
+        cur = by_name.get(key)
+        if cur is None or sort_key(d) < sort_key(cur):
+            by_name[key] = d
+
+    # Rank survivors for display (query hit, rating desc, ETA asc, price asc, id asc).
+    survivors = sorted(
+        by_name.values(),
+        key=lambda d: (
+            -(1 if d.get("_d_hit") else 0),
+            -(float(d.get("rating") or 0)),
+            int(d.get("eta_minutes") or 999),
+            int(d.get("price") or 0),
+            str(d.get("dish_id") or d.get("id") or ""),
+        ),
+    )
+
+    if limit is None or limit <= 0:
+        return survivors
+
+    if not prefer_distinct_families:
+        return survivors[:limit]
+
+    picked: list[dict[str, Any]] = []
+    seen_families: set[str] = set()
+    leftovers: list[dict[str, Any]] = []
+    for d in survivors:
+        fam = norm_dish_name(d.get("family") or dish_family(str(d.get("name") or "")))
+        if fam and fam not in seen_families:
+            seen_families.add(fam)
+            picked.append(d)
+            if len(picked) >= limit:
+                return picked
+        else:
+            leftovers.append(d)
+    for d in leftovers:
+        picked.append(d)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
 def _tokens(text: str) -> list[str]:
     return [t for t in re.findall(r"[a-z0-9]+", text.lower())]
 
@@ -141,6 +232,47 @@ def delivery_minutes(restaurant: dict[str, Any], lat: float | None, lng: float |
 def dish_eta(dish: dict[str, Any], restaurant: dict[str, Any], lat: float | None, lng: float | None) -> int:
     """Delivery ETA = prep_minutes + travel time (>= 5 min) from restaurant to address."""
     return int(dish["prep_minutes"]) + delivery_minutes(restaurant, lat, lng)
+
+
+def eta_range(restaurants: Iterable[dict[str, Any]]) -> tuple[int, int] | None:
+    """Single shared ETA range computed strictly from displayed card dish ETAs."""
+    etas: list[int] = []
+    for r in restaurants:
+        dishes = r.get("top_dishes") or []
+        d_etas = [int(d["eta_minutes"]) for d in dishes if d.get("eta_minutes") is not None]
+        if d_etas:
+            etas.extend(d_etas)
+        elif r.get("eta_minutes") is not None:
+            etas.append(int(r["eta_minutes"]))
+    if not etas:
+        return None
+    return min(etas), max(etas)
+
+
+def summarize_search_results(
+    restaurants: list[dict[str, Any]],
+    *,
+    city: str,
+    applied_constraints: Iterable[str] | None = None,
+    relaxation_note: str | None = None,
+) -> str:
+    """Deterministic card-matched summary: count, city, applied constraints, ETA range."""
+    shown = list(restaurants or [])[:5]
+    if not shown:
+        return relaxation_note or f"No open restaurants matched in {city}."
+    n = len(shown)
+    noun = "place" if n == 1 else "places"
+    filters = [str(c).strip() for c in (applied_constraints or []) if str(c).strip()]
+    filter_clause = f" with {', '.join(filters)}" if filters else ""
+    rng = eta_range(shown)
+    eta_clause = ""
+    if rng:
+        lo, hi = rng
+        eta_clause = f" ETA {lo} min." if lo == hi else f" ETA {lo}–{hi} min."
+    base = f"{n} {noun} in {city}{filter_clause}.{eta_clause}"
+    if relaxation_note:
+        return f"{base} {relaxation_note}"
+    return base
 
 
 # ---------------------------------------------------------------------------
@@ -180,6 +312,25 @@ def dish_conflicts(dish: dict[str, Any], diet: str | None, allergens: Iterable[s
 
 def dish_safe(dish: dict[str, Any], diet: str | None, allergens: Iterable[str] | None) -> bool:
     return not dish_conflicts(dish, diet, allergens)
+
+
+def evaluate_dish_addability(
+    dish: dict[str, Any],
+    restaurant: dict[str, Any] | None,
+    *,
+    diet: str | None = None,
+    allergens: Iterable[str] | None = None,
+) -> tuple[bool, str | None, list[str]]:
+    """Single source of truth for whether a dish can be added to cart for a user profile.
+
+    Exact allergen taxonomy: peanut != tree_nut (no LLM expansion).
+    """
+    if not restaurant or not restaurant.get("is_open", True):
+        return False, "Restaurant is closed", ["restaurant is closed"]
+    conflicts = dish_conflicts(dish, diet, allergens)
+    if conflicts:
+        return False, "; ".join(conflicts), conflicts
+    return True, None, []
 
 
 # ---------------------------------------------------------------------------
@@ -253,6 +404,7 @@ def search_restaurants_list(
     max_price: int | None = None,
     min_spice_level: int | None = None,
     min_rating: float | None = None,
+    exclude_desserts: bool = False,
     open_only: bool = True,
     lat: float | None = None,
     lng: float | None = None,
@@ -288,6 +440,8 @@ def search_restaurants_list(
         dish_query_hits = 0
         q_tokens = _query_tokens(query) if query else []
         for dish in dishes_by_rest.get(rest["id"], []):
+            if exclude_desserts and is_dessert_dish(dish):
+                continue
             if not dish_safe(dish, eff_diet, eff_allergens):
                 continue
             if max_price is not None and int(dish["price"]) > int(max_price):
@@ -311,11 +465,39 @@ def search_restaurants_list(
             # Show matching dishes first when the query targeted a dish name.
             matching_dishes = [d for d in matching_dishes if d["_d_hit"]]
             query_score = max(query_score, 2)
-        matching_dishes.sort(key=lambda d: (-(1 if d.get("_d_hit") else 0), -(float(d.get("rating") or 0)), d["eta_minutes"], d["price"]))
-        best = matching_dishes[0]
-        eta_minutes = min(d["eta_minutes"] for d in matching_dishes)
-        min_price = min(int(d["price"]) for d in matching_dishes)
+        deduped_top = dedupe_dishes(matching_dishes, limit=3, prefer_distinct_families=True)
+        top_dishes_pub: list[dict[str, Any]] = []
+        for d in deduped_top:
+            can_add, block_reason, conflicts = evaluate_dish_addability(
+                d, rest, diet=profile_diet, allergens=profile_allergens
+            )
+            top_dishes_pub.append(
+                {
+                    "dish_id": d["id"],
+                    "name": d["name"],
+                    "family": dish_family(d["name"]),
+                    "price": int(d["price"]),
+                    "prep_minutes": int(d["prep_minutes"]),
+                    "eta_minutes": int(d["eta_minutes"]),
+                    "rating": d["rating"],
+                    "veg_type": d["veg_type"],
+                    "jain_friendly": bool(d.get("jain_friendly")),
+                    "is_dessert": is_dessert_dish(d),
+                    "spice_level": int(d.get("spice_level") or 0),
+                    "allergens": list(d.get("allergens") or []),
+                    "safe_for_user": not conflicts,
+                    "unsafe_reasons": conflicts,
+                    "can_add": can_add,
+                    "block_reason": block_reason,
+                }
+            )
+        best = deduped_top[0]
+        all_deduped = dedupe_dishes(matching_dishes, limit=None, prefer_distinct_families=False)
+        eta_minutes = min(d["eta_minutes"] for d in top_dishes_pub)
+        max_eta_shown = max(d["eta_minutes"] for d in top_dishes_pub)
+        min_price = min(int(d["price"]) for d in all_deduped)
         travel_minutes = delivery_minutes(rest, lat, lng)
+        dessert_only = all(is_dessert_dish(d) for d in all_deduped)
         public = {
             "id": rest["id"],
             "name": rest["name"],
@@ -328,31 +510,21 @@ def search_restaurants_list(
             "price_band": rest.get("price_band"),
             "travel_minutes": travel_minutes,
             "eta_minutes": eta_minutes,
-            "matching_dishes_count": len(matching_dishes),
+            "max_eta_minutes": max_eta_shown,
+            "dessert_only": dessert_only,
+            "matching_dishes_count": len(all_deduped),
             "min_price": min_price,
-            "top_dishes": [
-                {
-                    "dish_id": d["id"],
-                    "name": d["name"],
-                    "price": d["price"],
-                    "prep_minutes": int(d["prep_minutes"]),
-                    "eta_minutes": d["eta_minutes"],
-                    "rating": d["rating"],
-                    "veg_type": d["veg_type"],
-                    "jain_friendly": bool(d.get("jain_friendly")),
-                    "spice_level": int(d.get("spice_level") or 0),
-                    "allergens": list(d.get("allergens") or []),
-                    "safe_for_user": True,
-                    "unsafe_reasons": [],
-                }
-                for d in matching_dishes[:3]
-            ],
+            "top_dishes": top_dishes_pub,
             "_query_score": query_score,
             "_best": best,
         }
         public["_score"] = _score_restaurant(public, min_price, max_price)
+        if cuisine_norm not in ("dessert", "desserts") and dessert_only:
+            public["_score"] = round(public["_score"] * 0.5, 6)
         results.append(public)
 
+    # Never surface dessert-only places above meal options when meal options exist
+    # (unless the caller explicitly asked for Desserts cuisine).
     results.sort(key=lambda r: (-(r["_score"] + 0.05 * r["_query_score"]), -(r["rating"] or 0), r["eta_minutes"]))
     trimmed: list[dict[str, Any]] = []
     for item in results[: max(1, int(limit or 8))]:
@@ -474,7 +646,7 @@ def rank_dishes(candidates: list[dict[str, Any]], *, max_price: int | None = Non
 
 
 def dish_public(dish: dict[str, Any], restaurant: dict[str, Any], *, lat: float | None = None, lng: float | None = None, diet: str | None = None, allergens: Iterable[str] | None = None) -> dict[str, Any]:
-    conflicts = dish_conflicts(dish, diet, allergens)
+    can_add, block_reason, conflicts = evaluate_dish_addability(dish, restaurant, diet=diet, allergens=allergens)
     return {
         "id": dish["id"],
         "restaurant_id": dish["restaurant_id"],
@@ -484,6 +656,7 @@ def dish_public(dish: dict[str, Any], restaurant: dict[str, Any], *, lat: float 
         "family": dish_family(dish["name"]),
         "veg_type": dish["veg_type"],
         "jain_friendly": bool(dish.get("jain_friendly")),
+        "is_dessert": is_dessert_dish(dish),
         "spice_level": dish["spice_level"],
         "allergens": list(dish.get("allergens") or []),
         "price": dish["price"],
@@ -492,6 +665,8 @@ def dish_public(dish: dict[str, Any], restaurant: dict[str, Any], *, lat: float 
         "eta_minutes": dish_eta(dish, restaurant, lat, lng),
         "safe_for_user": not conflicts,
         "unsafe_reasons": conflicts,
+        "can_add": can_add,
+        "block_reason": block_reason,
     }
 
 

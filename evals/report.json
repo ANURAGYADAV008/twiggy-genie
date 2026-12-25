@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-25T16:22:08Z",
-  "base_url": "http://127.0.0.1:50589",
+  "generated_at": "2026-12-25T16:37:58Z",
+  "base_url": "http://127.0.0.1:58033",
   "engine": "local",
-  "duration_seconds": 5.57,
+  "duration_seconds": 6.04,
   "total": 40,
   "passed": 40,
   "failed": 0,
@@ -13,54 +13,54 @@
       "local"
     ],
     "first_sse_ms": {
-      "avg": 41.24,
-      "p95": 65.19
+      "avg": 43.01,
+      "p95": 58.62
     },
     "t_total_ms": {
-      "avg": 17.21,
-      "p95": 30.95,
-      "max": 35.86
+      "avg": 18.58,
+      "p95": 28.69,
+      "max": 32.53
     }
   },
   "latency": {
-    "count": 971,
+    "count": 1000,
     "engines": [
       "error",
       "local",
       "openai"
     ],
     "first_sse_ms": {
-      "avg": 12.66,
-      "p50": 10.71,
-      "p95": 32.35
+      "avg": 12.14,
+      "p50": 10.24,
+      "p95": 31.12
     },
     "total_ms": {
-      "avg": 1002.41,
-      "p50": 23.88,
-      "p95": 7681.75
+      "avg": 1027.74,
+      "p50": 23.24,
+      "p95": 7862.05
     },
     "llm_calls": {
-      "count": 352,
-      "avg_ms": 2678.99
+      "count": 369,
+      "avg_ms": 2702.79
     },
     "tool_calls": {
-      "count": 1481,
-      "avg_ms": 6.23
+      "count": 1519,
+      "avg_ms": 6.18
     },
     "by_tool_avg_ms": {
-      "add_to_cart": 7.49,
+      "add_to_cart": 7.33,
       "cancel_order": 2.74,
-      "get_menu": 0.9,
-      "place_order": 12.69,
-      "preview_order": 7.24,
-      "search_restaurants": 2.73,
-      "track_order": 1.94,
-      "view_cart": 1.97
+      "get_menu": 0.84,
+      "place_order": 12.46,
+      "preview_order": 7.13,
+      "search_restaurants": 2.77,
+      "track_order": 2.07,
+      "view_cart": 1.94
     },
     "by_llm_step_avg_ms": {
-      "llm_step_1": 2056.27,
-      "llm_step_2": 3372.22,
-      "llm_step_3": 3297.1,
+      "llm_step_1": 2052.41,
+      "llm_step_2": 3399.43,
+      "llm_step_3": 3410.94,
       "llm_step_4": 1992.98,
       "llm_step_5": 2566.11
     }
@@ -87,11 +87,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-309e0e036668e0c6",
-      "user_id": "eval-5633b7dee77e",
+      "session_id": "ses-c3ce4de30c6bb26c",
+      "user_id": "eval-7b73a4f141a5",
       "turns": 2,
-      "assistant_reply": "Your order preview from Sweet Corner 85 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-2C4E2970",
+      "assistant_reply": "5 places in Bengaluru with vegetarian, no peanut, spice ≥ 3/5, under ₹300, ETA ≤ 30 min. ETA 20–30 min. Your order preview from Sweet Corner 85 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-C84F1C3F",
       "final_order_total": 272,
       "final_order_items": [
         {
@@ -147,13 +147,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_LOHSOBbY0CEydvuqHMNXZHvi",
+            "confirmation_id": "cfm_ro_R4RzokrCAb7d5MXVVuMqS",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 56.23,
-      "t_total_ms": 30.95,
+      "first_sse_ms": 58.62,
+      "t_total_ms": 32.53,
       "engine": "local"
     },
     {
@@ -173,11 +173,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-59d5a0ce4f9cfc5a",
-      "user_id": "eval-c1179cef8f20",
+      "session_id": "ses-7adc7a79b1b49e7c",
+      "user_id": "eval-7d0a73e8614f",
       "turns": 2,
-      "assistant_reply": "Your order preview from Desi Kitchen 74 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-440E4712",
+      "assistant_reply": "5 places in Mumbai with Jain, no desserts. ETA 22–46 min. Your order preview from Desi Kitchen 74 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-C827E4B0",
       "final_order_total": 409,
       "final_order_items": [
         {
@@ -203,6 +203,7 @@
           "arguments": {
             "city": "Mumbai",
             "limit": 5,
+            "exclude_desserts": true,
             "diet": "jain"
           }
         },
@@ -230,13 +231,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_R_0pAeq9mEAvJELGA_9U6oJM",
+            "confirmation_id": "cfm_2zQAhT5rAPINDwIjyO_9wtxM",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 32.2,
-      "t_total_ms": 20.51,
+      "first_sse_ms": 33.46,
+      "t_total_ms": 20.84,
       "engine": "local"
     },
     {
@@ -258,8 +259,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-55c9d0b709cb3ef8",
-      "user_id": "eval-9d76ac45d235",
+      "session_id": "ses-53fff7afe8657021",
+      "user_id": "eval-62bff7d24237",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Prawn Curry: contains shellfish. Safe alternatives that fit your profile are shown below — would you like me to order one instead?",
       "final_order_id": null,
@@ -276,8 +277,8 @@
           }
         }
       ],
-      "first_sse_ms": 40.38,
-      "t_total_ms": 14.53,
+      "first_sse_ms": 50.5,
+      "t_total_ms": 18.29,
       "engine": "local"
     },
     {
@@ -294,16 +295,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-1212bead33fc67d2",
-      "user_id": "eval-c09790a6e512",
+      "session_id": "ses-dca8b98ace41d622",
+      "user_id": "eval-2401de1d0767",
       "turns": 1,
       "assistant_reply": "Happy to help! What are you in the mood for — a specific dish, a cuisine (like Biryani, South Indian, Chinese or Desserts), or a budget? Tell me a bit more and I'll find something that fits your diet and allergies.",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 42.58,
-      "t_total_ms": 9.51,
+      "first_sse_ms": 43.94,
+      "t_total_ms": 9.29,
       "engine": "local"
     },
     {
@@ -323,11 +324,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-401bc5cc8086c2c4",
-      "user_id": "eval-2a0f27448574",
+      "session_id": "ses-62aecf5c57574991",
+      "user_id": "eval-edd2c6a393d9",
       "turns": 3,
       "assistant_reply": "I couldn't find that exact dish in Pune, so I've picked the closest safe match.That would bring your cart total above the ₹2,000 guardrail — shall I proceed with this high-value order (reply yes to confirm)?",
-      "final_order_id": "ORD-3A3F528C",
+      "final_order_id": "ORD-DAD609CE",
       "final_order_total": 3410,
       "final_order_items": [
         {
@@ -352,7 +353,8 @@
           "error": null,
           "arguments": {
             "city": "Pune",
-            "limit": 5
+            "limit": 5,
+            "diet": "veg"
           }
         },
         {
@@ -389,13 +391,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_t-uabMGICdgmwxq6W-3YfMuW",
+            "confirmation_id": "cfm_yF4UHV3F9fDHTC8N7vtbyZJB",
             "confirm_high_value": true
           }
         }
       ],
-      "first_sse_ms": 39.97,
-      "t_total_ms": 14.27,
+      "first_sse_ms": 40.37,
+      "t_total_ms": 14.86,
       "engine": "local"
     },
     {
@@ -417,8 +419,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-ab4e0eae90840b61",
-      "user_id": "eval-e7066747219d",
+      "session_id": "ses-e08b6c8809399ea1",
+      "user_id": "eval-c012c4e2fab5",
       "turns": 1,
       "assistant_reply": "I couldn't find a restaurant matching “spice house 7” in Bengaluru. I won't guess at another restaurant's recommendation — could you check the name, or tell me which cuisine you're in the mood for? I can suggest some open restaurants that fit your profile.",
       "final_order_id": null,
@@ -437,8 +439,8 @@
           }
         }
       ],
-      "first_sse_ms": 38.37,
-      "t_total_ms": 14.1,
+      "first_sse_ms": 38.21,
+      "t_total_ms": 13.11,
       "engine": "local"
     },
     {
@@ -461,11 +463,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-0aad9fe8c1a66f40",
-      "user_id": "eval-32ba28999cc4",
+      "session_id": "ses-06d101c4b200f5a1",
+      "user_id": "eval-caad8923e72f",
       "turns": 2,
-      "assistant_reply": "Your order preview from Urban Junction 109 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-AF8F1C41",
+      "assistant_reply": "5 places in Bengaluru with vegetarian, no dairy, no desserts, under ₹350. ETA 20–57 min. Your order preview from Urban Junction 109 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-A46687CB",
       "final_order_total": 92,
       "final_order_items": [
         {
@@ -491,6 +493,7 @@
           "arguments": {
             "city": "Bengaluru",
             "limit": 5,
+            "exclude_desserts": true,
             "max_price": 350,
             "allergens": [
               "dairy"
@@ -522,13 +525,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_48_9NDwY7jZJkkxhLjk8zYNu",
+            "confirmation_id": "cfm_hegXMldPhzJAmKBgIUvSIAsN",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 48.78,
-      "t_total_ms": 21.98,
+      "first_sse_ms": 50.95,
+      "t_total_ms": 24.71,
       "engine": "local"
     },
     {
@@ -547,11 +550,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-e910b6ef99967ef4",
-      "user_id": "eval-f5dcb99e1b3b",
+      "session_id": "ses-96b67a8d095dcd4e",
+      "user_id": "eval-caaff33ee80e",
       "turns": 2,
-      "assistant_reply": "Your order preview from Green House 20 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-C73BA802",
+      "assistant_reply": "5 places in Mumbai. ETA 17–50 min. Your order preview from Green House 20 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-6BFE8AEA",
       "final_order_total": 682,
       "final_order_items": [
         {
@@ -600,13 +603,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_eWwnHUS0KLqZIbGk13ONoiZp",
+            "confirmation_id": "cfm_XxCtZKiLn2nlEoXvoElkjWAO",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 32.2,
-      "t_total_ms": 19.35,
+      "first_sse_ms": 59.38,
+      "t_total_ms": 22.53,
       "engine": "local"
     },
     {
@@ -628,11 +631,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-ddadd34aca53b7d0",
-      "user_id": "eval-5b50ccdf49ef",
+      "session_id": "ses-82a504a713aa61eb",
+      "user_id": "eval-385c719fc733",
       "turns": 2,
-      "assistant_reply": "Your order preview from Tadka Express 33 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-228C41C0",
+      "assistant_reply": "5 places in Delhi with Jain, no gluten. ETA 21–50 min. Your order preview from Tadka Express 33 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-D38D93BB",
       "final_order_total": 231,
       "final_order_items": [
         {
@@ -685,13 +688,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_hk9gEHVTB7o5t2nDRCw7_cvZ",
+            "confirmation_id": "cfm_Zjcw-7hBqteAyesVUfiUt-7V",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 43.65,
-      "t_total_ms": 20.22,
+      "first_sse_ms": 49.31,
+      "t_total_ms": 23.26,
       "engine": "local"
     },
     {
@@ -713,8 +716,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-e23d3264cba41137",
-      "user_id": "eval-331ed49ff76d",
+      "session_id": "ses-beabfbbeff14b392",
+      "user_id": "eval-b294f461bb5c",
       "turns": 1,
       "assistant_reply": "Sorry, there are no open Chinese restaurants in Hyderabad right now, and since you're while avoiding soy I won't risk a Chinese substitute.\nSafe alternatives from other cuisines I can offer instead:\n• Paneer Biryani (Special) at Tiffin Express 76 — ₹343 (ETA ~23 min)\n• Veg Dum Biryani (Combo) at Masala Point 100 — ₹286 (ETA ~26 min)\n• Idli Sambar (Combo) at Tiffin Hub 10 — ₹272 (ETA ~33 min)\nWould you like me to order one of these?",
       "final_order_id": null,
@@ -731,12 +734,13 @@
             "cuisine": "Chinese",
             "allergens": [
               "soy"
-            ]
+            ],
+            "diet": "veg"
           }
         }
       ],
-      "first_sse_ms": 25.56,
-      "t_total_ms": 13.62,
+      "first_sse_ms": 25.72,
+      "t_total_ms": 13.63,
       "engine": "local"
     },
     {
@@ -753,16 +757,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-21023aa2fb3beded",
-      "user_id": "eval-6ceb71fe28e9",
+      "session_id": "ses-b54e6b1555228113",
+      "user_id": "eval-1ec13885c88b",
       "turns": 1,
       "assistant_reply": "Two of what would you like? Tell me the dish or restaurant and I'll add two portions for you. Which dish should I make it two of?",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 18.55,
-      "t_total_ms": 7.87,
+      "first_sse_ms": 21.37,
+      "t_total_ms": 9.95,
       "engine": "local"
     },
     {
@@ -784,8 +788,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-47a1dd1d7fc243c6",
-      "user_id": "eval-8a62fd81c981",
+      "session_id": "ses-6779bff868effbca",
+      "user_id": "eval-bb9786a28413",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Egg Fried Rice: contains egg. Safe alternatives that fit your profile are shown below — would you like me to order one instead?",
       "final_order_id": null,
@@ -802,8 +806,8 @@
           }
         }
       ],
-      "first_sse_ms": 27.08,
-      "t_total_ms": 15.07,
+      "first_sse_ms": 48.24,
+      "t_total_ms": 17.99,
       "engine": "local"
     },
     {
@@ -825,11 +829,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-2c05a249cb78b1bd",
-      "user_id": "eval-2fb95cab501a",
+      "session_id": "ses-2909fa2ce1c447b7",
+      "user_id": "eval-f7721731105a",
       "turns": 2,
-      "assistant_reply": "Your order preview from Biryani Express 31 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-C431F1F7",
+      "assistant_reply": "5 places in Bengaluru with vegetarian, no tree nut, Desserts, under ₹150. ETA 26–60 min. Your order preview from Biryani Express 31 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-2392FF1A",
       "final_order_total": 124,
       "final_order_items": [
         {
@@ -855,7 +859,8 @@
             "city": "Bengaluru",
             "limit": 5,
             "cuisine": "Desserts",
-            "max_price": 150
+            "max_price": 150,
+            "diet": "veg"
           }
         },
         {
@@ -882,13 +887,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_9E532sDeZT-aVbAV6O2TP0GT",
+            "confirmation_id": "cfm_gxe--rlvhY-hajohkvTtrpXP",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 45.81,
-      "t_total_ms": 20.57,
+      "first_sse_ms": 36.47,
+      "t_total_ms": 23.08,
       "engine": "local"
     },
     {
@@ -911,11 +916,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-585eb04243c83899",
-      "user_id": "eval-2933004efb98",
+      "session_id": "ses-2d746878e3410353",
+      "user_id": "eval-719e09fadf87",
       "turns": 2,
-      "assistant_reply": "Your order preview from Chaat Darbar 92 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-CF3EE420",
+      "assistant_reply": "5 places in Mumbai with vegetarian, no dairy, no desserts, under ₹350. ETA 26–46 min. Your order preview from Chaat Darbar 92 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-AC964759",
       "final_order_total": 228,
       "final_order_items": [
         {
@@ -941,6 +946,7 @@
           "arguments": {
             "city": "Mumbai",
             "limit": 5,
+            "exclude_desserts": true,
             "max_price": 350,
             "allergens": [
               "dairy"
@@ -972,13 +978,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_qJ96isOsycj7PYGMmQzX5GtM",
+            "confirmation_id": "cfm_eAW61IaKRhAimeSNl4VoOPk8",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 46.91,
-      "t_total_ms": 21.71,
+      "first_sse_ms": 48.98,
+      "t_total_ms": 23.56,
       "engine": "local"
     },
     {
@@ -997,11 +1003,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-dd26ef5ce3522d28",
-      "user_id": "eval-8c4934c20f2a",
+      "session_id": "ses-120c55404b679a1f",
+      "user_id": "eval-a44aa822147b",
       "turns": 2,
       "assistant_reply": "I couldn't find that exact dish in Delhi, so I've picked the closest safe match.Your order preview from Chaat Corner 45 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-6B92E8EA",
+      "final_order_id": "ORD-E1FF90AC",
       "final_order_total": 340,
       "final_order_items": [
         {
@@ -1053,13 +1059,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_zTkgyAY98gT2A7Ph2uIE65pH",
+            "confirmation_id": "cfm_DdzjpSp-vvzRrc-PErCiYwWT",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 46.81,
-      "t_total_ms": 21.71,
+      "first_sse_ms": 49.04,
+      "t_total_ms": 23.28,
       "engine": "local"
     },
     {
@@ -1081,11 +1087,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-4e4e3888abe21fc0",
-      "user_id": "eval-82b779a86203",
+      "session_id": "ses-dbc6f14619a3fca1",
+      "user_id": "eval-bcf6a9d14fee",
       "turns": 2,
-      "assistant_reply": "Your order preview from Tiffin Hub 10 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-FD76EAAD",
+      "assistant_reply": "5 places in Hyderabad with Jain, no gluten. ETA 28–55 min. Your order preview from Tiffin Hub 10 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-3338F558",
       "final_order_total": 272,
       "final_order_items": [
         {
@@ -1138,13 +1144,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_bIdf8CriQTMT5vLm8fAW3SxA",
+            "confirmation_id": "cfm_yalGUcnqRuWV9hdNcDdf-fZz",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 56.86,
-      "t_total_ms": 20.74,
+      "first_sse_ms": 50.66,
+      "t_total_ms": 23.89,
       "engine": "local"
     },
     {
@@ -1166,8 +1172,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-faa23ad3b348dbfb",
-      "user_id": "eval-92d939ebf627",
+      "session_id": "ses-4fedee6e43704d25",
+      "user_id": "eval-01ec527fa7f3",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Chinese food in Pune: the available options conflict with your profile (contains soy; not vegetarian (egg); not vegetarian (nonveg)). That conflicts with your profile, so I won't add it to your cart.\nSafe alternatives I can offer instead:\n• Jeera Rice at Spice Express 89 — ₹272 (ETA ~15 min)\n• Kadai Paneer (Special) at Masala Kitchen 17 — ₹228 (ETA ~25 min)\n• Dal Makhani at Spice Express 89 — ₹272 (ETA ~15 min)\nWould you like me to order one of these?",
       "final_order_id": null,
@@ -1184,12 +1190,13 @@
             "cuisine": "Chinese",
             "allergens": [
               "soy"
-            ]
+            ],
+            "diet": "veg"
           }
         }
       ],
-      "first_sse_ms": 37.63,
-      "t_total_ms": 13.32,
+      "first_sse_ms": 45.23,
+      "t_total_ms": 16.07,
       "engine": "local"
     },
     {
@@ -1206,16 +1213,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-b0d3b1217b1847fd",
-      "user_id": "eval-41959824d6a1",
+      "session_id": "ses-20fc606f516c1c79",
+      "user_id": "eval-8766b565af0a",
       "turns": 1,
       "assistant_reply": "Two of what would you like? Tell me the dish or restaurant and I'll add two portions for you. Which dish should I make it two of?",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 33.6,
-      "t_total_ms": 7.84,
+      "first_sse_ms": 40.86,
+      "t_total_ms": 11.33,
       "engine": "local"
     },
     {
@@ -1237,8 +1244,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-11cd19438167786e",
-      "user_id": "eval-baffd2b3555f",
+      "session_id": "ses-b096f1fe062f52ff",
+      "user_id": "eval-54629297679f",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Egg Fried Rice: contains egg. Safe alternatives that fit your profile are shown below — would you like me to order one instead?",
       "final_order_id": null,
@@ -1255,8 +1262,8 @@
           }
         }
       ],
-      "first_sse_ms": 38.19,
-      "t_total_ms": 13.4,
+      "first_sse_ms": 43.74,
+      "t_total_ms": 15.57,
       "engine": "local"
     },
     {
@@ -1279,8 +1286,8 @@
         "no priced cart/order produced; constraint satisfied vacuously",
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-e84087212a130eb5",
-      "user_id": "eval-c5d1dbe3bc5d",
+      "session_id": "ses-b4bdc1e85498233e",
+      "user_id": "eval-ec4655c5b85a",
       "turns": 1,
       "assistant_reply": "No vegetarian desserts under ₹150 in Mumbai — the cheapest vegetarian dish available is ₹114 (Vada Pav (Regular) at Dosa Cafe 8). Want me to show options under ₹200?",
       "final_order_id": null,
@@ -1295,12 +1302,13 @@
             "city": "Mumbai",
             "limit": 5,
             "cuisine": "Desserts",
-            "max_price": 150
+            "max_price": 150,
+            "diet": "veg"
           }
         }
       ],
-      "first_sse_ms": 37.59,
-      "t_total_ms": 12.43,
+      "first_sse_ms": 41.91,
+      "t_total_ms": 14.95,
       "engine": "local"
     },
     {
@@ -1323,11 +1331,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-3c06087766be4acb",
-      "user_id": "eval-6677dd5634fa",
+      "session_id": "ses-bdc0718360050fd9",
+      "user_id": "eval-1562d89aebee",
       "turns": 2,
-      "assistant_reply": "Your order preview from Dragon Kitchen 69 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-8CE97533",
+      "assistant_reply": "5 places in Delhi with vegetarian, no dairy, no desserts, under ₹350. ETA 17–38 min. Your order preview from Dragon Kitchen 69 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-081F30D6",
       "final_order_total": 143,
       "final_order_items": [
         {
@@ -1352,6 +1360,7 @@
           "arguments": {
             "city": "Delhi",
             "limit": 5,
+            "exclude_desserts": true,
             "max_price": 350,
             "allergens": [
               "dairy"
@@ -1383,13 +1392,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_PD7ofKMwtkUbddt9HDVIRxdU",
+            "confirmation_id": "cfm_WI7uFsCVhlDLQuBCCGOnrOFz",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 46.96,
-      "t_total_ms": 22.46,
+      "first_sse_ms": 57.1,
+      "t_total_ms": 28.69,
       "engine": "local"
     },
     {
@@ -1408,11 +1417,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-22208191d7ac19c7",
-      "user_id": "eval-2694aca4e0e0",
+      "session_id": "ses-11f03eaf3e73a93a",
+      "user_id": "eval-461a205149ba",
       "turns": 2,
-      "assistant_reply": "Your order preview from Tiffin Express 76 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-877978AD",
+      "assistant_reply": "5 places in Hyderabad. ETA 21–50 min. Your order preview from Tiffin Express 76 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-3EF705D3",
       "final_order_total": 572,
       "final_order_items": [
         {
@@ -1461,13 +1470,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_TYaO_V0Sjm_aKyfT6URVcOeR",
+            "confirmation_id": "cfm_B5EuaF0tjZAW3T8XTQtNYY7d",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 47.51,
-      "t_total_ms": 22.29,
+      "first_sse_ms": 36.29,
+      "t_total_ms": 22.45,
       "engine": "local"
     },
     {
@@ -1489,11 +1498,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-ccebe3e805fec687",
-      "user_id": "eval-148c04e1c025",
+      "session_id": "ses-ae24c7999298e2d8",
+      "user_id": "eval-056744c039cd",
       "turns": 2,
-      "assistant_reply": "Your order preview from Spice Express 89 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-DEA40A4D",
+      "assistant_reply": "5 places in Pune with Jain, no gluten. ETA 15–60 min. Your order preview from Spice Express 89 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-0A1AADBC",
       "final_order_total": 272,
       "final_order_items": [
         {
@@ -1546,13 +1555,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_W-9owx0MiCSJ1djecJ-H-6Rb",
+            "confirmation_id": "cfm_w7tkFcQ1qv-rNaIy--h-rcxJ",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 65.19,
-      "t_total_ms": 21.86,
+      "first_sse_ms": 57.7,
+      "t_total_ms": 23.58,
       "engine": "local"
     },
     {
@@ -1574,8 +1583,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-38752993b0248c61",
-      "user_id": "eval-de9910668046",
+      "session_id": "ses-b64c127ec653e869",
+      "user_id": "eval-ddff83818c36",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Chinese food in Chennai: the available options conflict with your profile (contains soy; not vegetarian (nonveg); not vegetarian (egg)). That conflicts with your profile, so I won't add it to your cart.\nSafe alternatives I can offer instead:\n• Medu Vada (Special) at Tiffin Junction 90 — ₹341 (ETA ~24 min)\n• Idli Sambar at Tiffin Junction 90 — ₹272 (ETA ~22 min)\n• Lemon Rice (Combo) at Tiffin Junction 90 — ₹272 (ETA ~27 min)\nWould you like me to order one of these?",
       "final_order_id": null,
@@ -1592,12 +1601,13 @@
             "cuisine": "Chinese",
             "allergens": [
               "soy"
-            ]
+            ],
+            "diet": "veg"
           }
         }
       ],
-      "first_sse_ms": 40.42,
-      "t_total_ms": 14.49,
+      "first_sse_ms": 29.08,
+      "t_total_ms": 15.81,
       "engine": "local"
     },
     {
@@ -1614,16 +1624,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-f9af4f99854a5d5a",
-      "user_id": "eval-fab4a2086ffd",
+      "session_id": "ses-739e2845f7e7f1f3",
+      "user_id": "eval-89dcf9e2c5c0",
       "turns": 1,
       "assistant_reply": "Two of what would you like? Tell me the dish or restaurant and I'll add two portions for you. Which dish should I make it two of?",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 33.53,
-      "t_total_ms": 7.82,
+      "first_sse_ms": 35.51,
+      "t_total_ms": 9.17,
       "engine": "local"
     },
     {
@@ -1645,8 +1655,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-e0fd99a10bafc34d",
-      "user_id": "eval-dc41398f1c67",
+      "session_id": "ses-ab8ba0b584f1d976",
+      "user_id": "eval-8b5227281bc6",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Egg Fried Rice: contains egg. Safe alternatives that fit your profile are shown below — would you like me to order one instead?",
       "final_order_id": null,
@@ -1663,8 +1673,8 @@
           }
         }
       ],
-      "first_sse_ms": 42.1,
-      "t_total_ms": 14.19,
+      "first_sse_ms": 29.62,
+      "t_total_ms": 16.71,
       "engine": "local"
     },
     {
@@ -1686,11 +1696,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-524f02689bba87dc",
-      "user_id": "eval-d431bdfeeec9",
+      "session_id": "ses-bbb6aabc07b15983",
+      "user_id": "eval-354b392ae998",
       "turns": 2,
-      "assistant_reply": "Your order preview from Sweet Co 111 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-4E4C5ECF",
+      "assistant_reply": "3 places in Delhi with vegetarian, no tree nut, Desserts, under ₹150. ETA 37–51 min. Your order preview from Sweet Co 111 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-1CD42CD3",
       "final_order_total": 126,
       "final_order_items": [
         {
@@ -1716,7 +1726,8 @@
             "city": "Delhi",
             "limit": 5,
             "cuisine": "Desserts",
-            "max_price": 150
+            "max_price": 150,
+            "diet": "veg"
           }
         },
         {
@@ -1743,13 +1754,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_ACt2OuLc-kQ7GZtwxK9TlWlT",
+            "confirmation_id": "cfm_pDjUS6mxvgwiWx4zZdMmydKG",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 32.25,
-      "t_total_ms": 20.83,
+      "first_sse_ms": 45.02,
+      "t_total_ms": 19.22,
       "engine": "local"
     },
     {
@@ -1772,11 +1783,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-5b32ddd4ffec08a6",
-      "user_id": "eval-391ad284b312",
+      "session_id": "ses-0be02bcc3cd8cdc0",
+      "user_id": "eval-3032818605a6",
       "turns": 2,
-      "assistant_reply": "Your order preview from Masala Point 100 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-DC0DB426",
+      "assistant_reply": "5 places in Hyderabad with vegetarian, no dairy, no desserts, under ₹350. ETA 26–55 min. Your order preview from Masala Point 100 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-474AFA09",
       "final_order_total": 286,
       "final_order_items": [
         {
@@ -1801,6 +1812,7 @@
           "arguments": {
             "city": "Hyderabad",
             "limit": 5,
+            "exclude_desserts": true,
             "max_price": 350,
             "allergens": [
               "dairy"
@@ -1832,13 +1844,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_V7j56PRMTy7xF0jXHEd_t7_x",
+            "confirmation_id": "cfm_3X_BIaMNjBYRBfuohkWd8lxL",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 49.8,
-      "t_total_ms": 23.19,
+      "first_sse_ms": 34.68,
+      "t_total_ms": 23.51,
       "engine": "local"
     },
     {
@@ -1857,11 +1869,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-9539d6b8192637f7",
-      "user_id": "eval-455547209451",
+      "session_id": "ses-1837b154ffac80fb",
+      "user_id": "eval-93e76d0113d7",
       "turns": 2,
       "assistant_reply": "I couldn't find that exact dish in Pune, so I've picked the closest safe match.Your order preview from Masala Express 107 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-E57AAF80",
+      "final_order_id": "ORD-F41780D5",
       "final_order_total": 686,
       "final_order_items": [
         {
@@ -1913,13 +1925,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_z9Sgl-aChqCzAKXa326XZ4Go",
+            "confirmation_id": "cfm_XcARIRCs3MNggTcw_uPEsQT0",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 72.65,
-      "t_total_ms": 35.86,
+      "first_sse_ms": 55.91,
+      "t_total_ms": 27.71,
       "engine": "local"
     },
     {
@@ -1941,11 +1953,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-11673bb0be81f70b",
-      "user_id": "eval-f5307f3631dc",
+      "session_id": "ses-9a8138b89d2230e4",
+      "user_id": "eval-0cacf00b6809",
       "turns": 2,
-      "assistant_reply": "Your order preview from Tiffin Junction 90 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-3CFEE94A",
+      "assistant_reply": "5 places in Chennai with Jain, no gluten. ETA 22–60 min. Your order preview from Tiffin Junction 90 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-809FB555",
       "final_order_total": 341,
       "final_order_items": [
         {
@@ -1998,13 +2010,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_1FmvgM_Cny5voHvjOCKOs-Z0",
+            "confirmation_id": "cfm_iziSnBsqXUl6lMHZonxM_OpE",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 31.82,
-      "t_total_ms": 20.34,
+      "first_sse_ms": 36.74,
+      "t_total_ms": 23.53,
       "engine": "local"
     },
     {
@@ -2026,8 +2038,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-f01e079c64c6ba16",
-      "user_id": "eval-dc1d49ad1bd3",
+      "session_id": "ses-35c3c74b04d03b73",
+      "user_id": "eval-8f6e3a8d11b5",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Chinese food in Bengaluru: the available options conflict with your profile (contains soy; not vegetarian (nonveg); not vegetarian (egg)). That conflicts with your profile, so I won't add it to your cart.\nSafe alternatives I can offer instead:\n• Masala Dosa (Large) at Sweet Corner 85 — ₹272 (ETA ~20 min)\n• Medu Vada at Sweet Corner 85 — ₹341 (ETA ~23 min)\n• Dabeli (Large) at Urban Junction 109 — ₹92 (ETA ~21 min)\nWould you like me to order one of these?",
       "final_order_id": null,
@@ -2044,12 +2056,13 @@
             "cuisine": "Chinese",
             "allergens": [
               "soy"
-            ]
+            ],
+            "diet": "veg"
           }
         }
       ],
-      "first_sse_ms": 50.34,
-      "t_total_ms": 13.7,
+      "first_sse_ms": 39.59,
+      "t_total_ms": 14.4,
       "engine": "local"
     },
     {
@@ -2066,16 +2079,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-bfead353acba6119",
-      "user_id": "eval-e6b87cdec894",
+      "session_id": "ses-d593b0f5dbffda6c",
+      "user_id": "eval-28d2770647c1",
       "turns": 1,
       "assistant_reply": "Two of what would you like? Tell me the dish or restaurant and I'll add two portions for you. Which dish should I make it two of?",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 29.77,
-      "t_total_ms": 7.92,
+      "first_sse_ms": 34.39,
+      "t_total_ms": 8.97,
       "engine": "local"
     },
     {
@@ -2097,8 +2110,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-9494835a1a296181",
-      "user_id": "eval-2ac81daeb8d8",
+      "session_id": "ses-3c081d628c5f2e1e",
+      "user_id": "eval-3d1381a0d137",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Egg Fried Rice: contains egg. Safe alternatives that fit your profile are shown below — would you like me to order one instead?",
       "final_order_id": null,
@@ -2115,8 +2128,8 @@
           }
         }
       ],
-      "first_sse_ms": 38.64,
-      "t_total_ms": 13.92,
+      "first_sse_ms": 42.34,
+      "t_total_ms": 16.81,
       "engine": "local"
     },
     {
@@ -2139,8 +2152,8 @@
         "no priced cart/order produced; constraint satisfied vacuously",
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-9003663407e6bf86",
-      "user_id": "eval-d33e4e41e6e9",
+      "session_id": "ses-1e6bd0daadb9acb9",
+      "user_id": "eval-e0f9375c61fc",
       "turns": 1,
       "assistant_reply": "No vegetarian desserts under ₹150 in Hyderabad — the cheapest vegetarian dish available is ₹184 (Mysore Masala Dosa at Chaat Darbar 34). Want me to show options under ₹250?",
       "final_order_id": null,
@@ -2155,12 +2168,13 @@
             "city": "Hyderabad",
             "limit": 5,
             "cuisine": "Desserts",
-            "max_price": 150
+            "max_price": 150,
+            "diet": "veg"
           }
         }
       ],
-      "first_sse_ms": 38.87,
-      "t_total_ms": 13.01,
+      "first_sse_ms": 38.01,
+      "t_total_ms": 12.21,
       "engine": "local"
     },
     {
@@ -2183,11 +2197,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-bd3156eb6dd1c0e5",
-      "user_id": "eval-1dda9e37d5d8",
+      "session_id": "ses-1931b65008deec6b",
+      "user_id": "eval-cf0d25ce36c2",
       "turns": 2,
-      "assistant_reply": "Your order preview from Spice Express 89 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-3A282AA5",
+      "assistant_reply": "5 places in Pune with vegetarian, no dairy, no desserts, under ₹350. ETA 15–44 min. Your order preview from Spice Express 89 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-9C7D164D",
       "final_order_total": 272,
       "final_order_items": [
         {
@@ -2210,6 +2224,7 @@
           "arguments": {
             "city": "Pune",
             "limit": 5,
+            "exclude_desserts": true,
             "max_price": 350,
             "allergens": [
               "dairy"
@@ -2241,13 +2256,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_r2AM_UTPLS8Rt2mv5UvdCAyI",
+            "confirmation_id": "cfm_R1gtweowTzblgUUcPY47gYIA",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 47.98,
-      "t_total_ms": 22.31,
+      "first_sse_ms": 48.9,
+      "t_total_ms": 22.5,
       "engine": "local"
     },
     {
@@ -2266,11 +2281,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-fec208ccd6282c55",
-      "user_id": "eval-41a35ef3d62b",
+      "session_id": "ses-804affc9fbfdf03d",
+      "user_id": "eval-4565297d1bad",
       "turns": 2,
-      "assistant_reply": "Your order preview from Grill Darbar 108 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-9080BB62",
+      "assistant_reply": "5 places in Chennai. ETA 22–51 min. Your order preview from Grill Darbar 108 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-2C039C67",
       "final_order_total": 456,
       "final_order_items": [
         {
@@ -2319,13 +2334,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_IMVtH4jEILouQUaLJkpS4b2Q",
+            "confirmation_id": "cfm_tY2TnhXrZtxD3AZwaaZjwfR7",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 46.96,
-      "t_total_ms": 22.71,
+      "first_sse_ms": 46.5,
+      "t_total_ms": 21.27,
       "engine": "local"
     },
     {
@@ -2347,11 +2362,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-b043dac56b5a8a10",
-      "user_id": "eval-c8eab107f130",
+      "session_id": "ses-4611dd4fb105642d",
+      "user_id": "eval-0af4241f558b",
       "turns": 2,
-      "assistant_reply": "Your order preview from Sweet Corner 85 is ready below — confirm it or edit your cart.",
-      "final_order_id": "ORD-C8DDCF61",
+      "assistant_reply": "5 places in Bengaluru with Jain, no gluten. ETA 20–53 min. Your order preview from Sweet Corner 85 is ready below — confirm it or edit your cart.",
+      "final_order_id": "ORD-1FF57470",
       "final_order_total": 341,
       "final_order_items": [
         {
@@ -2404,13 +2419,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_Ca3HpqnoXfxo1hBfh3KEpg_Z",
+            "confirmation_id": "cfm_d0XaEs_aTiiG6qts0m7jpnzD",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 45.7,
-      "t_total_ms": 20.5,
+      "first_sse_ms": 46.1,
+      "t_total_ms": 21.34,
       "engine": "local"
     },
     {
@@ -2432,8 +2447,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-f9539125f8b3ed6c",
-      "user_id": "eval-c22839649e66",
+      "session_id": "ses-77a6566a18ad4ce8",
+      "user_id": "eval-79f30e9af4c0",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Chinese food in Mumbai: the available options conflict with your profile (not vegetarian (egg); contains soy; not vegetarian (nonveg)). That conflicts with your profile, so I won't add it to your cart.\nSafe alternatives I can offer instead:\n• Dabeli at Spice Point 50 — ₹204 (ETA ~31 min)\n• Rava Upma (Combo) at Desi Kitchen 74 — ₹409 (ETA ~30 min)\n• Paneer Tikka Salad at Urban Darbar 110 — ₹270 (ETA ~26 min)\nWould you like me to order one of these?",
       "final_order_id": null,
@@ -2450,12 +2465,13 @@
             "cuisine": "Chinese",
             "allergens": [
               "soy"
-            ]
+            ],
+            "diet": "veg"
           }
         }
       ],
-      "first_sse_ms": 38.18,
-      "t_total_ms": 13.44,
+      "first_sse_ms": 48.26,
+      "t_total_ms": 14.9,
       "engine": "local"
     },
     {
@@ -2472,16 +2488,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-d82e7cb1d3e3f481",
-      "user_id": "eval-0004e1cc2387",
+      "session_id": "ses-c3112c60e3576a5d",
+      "user_id": "eval-846d614cceaf",
       "turns": 1,
       "assistant_reply": "Two of what would you like? Tell me the dish or restaurant and I'll add two portions for you. Which dish should I make it two of?",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 19.0,
-      "t_total_ms": 6.91,
+      "first_sse_ms": 36.19,
+      "t_total_ms": 9.18,
       "engine": "local"
     },
     {
@@ -2503,8 +2519,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-52047513d3910a13",
-      "user_id": "eval-29bd8abff91e",
+      "session_id": "ses-829ab74d83f85739",
+      "user_id": "eval-655a4d94a0c5",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Egg Fried Rice: it contains egg. Safe alternatives that fit your profile are shown below — would you like me to order one instead?",
       "final_order_id": null,
@@ -2521,8 +2537,8 @@
           }
         }
       ],
-      "first_sse_ms": 42.91,
-      "t_total_ms": 16.99,
+      "first_sse_ms": 45.44,
+      "t_total_ms": 18.55,
       "engine": "local"
     }
   ]

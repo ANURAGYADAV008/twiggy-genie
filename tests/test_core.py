@@ -1899,3 +1899,199 @@ def test_openai_grounding_and_markdown_sanitization(monkeypatch, seed):
     assert "###" not in text
     assert "prawn curry" not in text.lower()
     assert "butter chicken" not in text.lower()
+
+
+def test_light_jain_lunch_strict_no_desserts_no_dups_and_matching_summary(monkeypatch, seed):
+    agent_mod, fake = _patch_openai(monkeypatch, [])
+    user = make_user(city="Delhi", diet="any", allergens=["tree_nut"])
+    events, text = asyncio.run(agent_mod.collect_agent_events(user, "get me a light jain lunch", {}))
+    assert len(fake.completions.requests) == 0
+    sr = next((d for n, d in events if n == "tool_result" and d["name"] == "search_restaurants"), None)
+    assert sr is not None and sr["ok"] is True
+    res = sr["result"]
+    restaurants = res["restaurants"]
+    assert 1 <= len(restaurants) <= 5
+    applied = res["applied_constraints"]
+    assert "Jain" in applied
+    assert "no tree nut" in applied
+    assert "no desserts" in applied
+    assert all(not r["dessert_only"] for r in restaurants), "dessert-only places must not appear when meal options exist"
+
+    all_etas = []
+    for r in restaurants:
+        seen_names = set()
+        assert len(r["top_dishes"]) <= 3
+        for d in r["top_dishes"]:
+            assert d["jain_friendly"] is True and d["veg_type"] == "veg"
+            assert "tree_nut" not in d["allergens"]
+            assert d["is_dessert"] is False
+            assert d["can_add"] is True and d["block_reason"] is None
+            assert d["eta_minutes"] == d["prep_minutes"] + r["travel_minutes"]
+            key = " ".join(d["name"].lower().split())
+            assert key not in seen_names, f"duplicate dish {d['name']} in {r['name']}"
+            seen_names.add(key)
+            all_etas.append(d["eta_minutes"])
+
+    lo, hi = min(all_etas), max(all_etas)
+    expected_eta = f"ETA {lo} min." if lo == hi else f"ETA {lo}–{hi} min."
+    assert text.startswith(res["summary"])
+    assert f"{len(restaurants)} " in text and "Delhi" in text
+    assert expected_eta in text
+
+
+def test_jain_relaxation_note_when_fewer_than_three_qualify(core, seed):
+    user = make_user(city="Delhi", diet="jain", allergens=["tree_nut"])
+    # Tight budget/ETA filter forces < 3 Jain restaurants or meal->dessert relaxation with explicit note
+    res = core.search_restaurants(user.id, city="Delhi", diet="jain", max_price=160, exclude_desserts=True, limit=5)
+    assert res["ok"] is True
+    if 0 < res["count"] < 3 or res.get("relaxed_constraint"):
+        assert res.get("relaxation_note")
+    for r in res["restaurants"]:
+        for d in r["top_dishes"]:
+            assert d["jain_friendly"] is True and d["veg_type"] == "veg"
+            assert "tree_nut" not in d["allergens"]
+            assert d["can_add"] is True
+
+
+def test_peanut_chikki_exact_allergen_taxonomy_tree_nut_vs_peanut(client, monkeypatch, seed):
+    from app.tools import get_core
+
+    core = get_core()
+    pc = next(
+        d for d in seed.dishes
+        if d["name"] == "Peanut Chikki" and "peanut" in d["allergens"] and "tree_nut" not in d["allergens"]
+        and seed.restaurant(d["restaurant_id"])["is_open"]
+    )
+    rest = seed.restaurant(pc["restaurant_id"])
+
+    # 1) tree_nut-only profile: Peanut Chikki is addable, NOT refused, and allergen record keeps peanut.
+    tn_user = make_user(city=rest["city"], diet="any", allergens=["tree_nut"])
+    menu_tn = core.get_menu(tn_user.id, rest["id"])
+    pc_pub_tn = next(d for d in menu_tn["dishes"] if d["id"] == pc["id"])
+    assert pc_pub_tn["can_add"] is True and pc_pub_tn["block_reason"] is None
+    assert "peanut" in pc_pub_tn["allergens"] and "tree_nut" not in pc_pub_tn["allergens"]
+    added_tn = core.add_to_cart(tn_user.id, pc["id"], 1)
+    assert added_tn["ok"] is True
+
+    agent_mod, fake = _patch_openai(monkeypatch, [])
+    tn_chat_user = make_user(city=rest["city"], diet="any", allergens=["tree_nut"])
+    state = {
+        "last_results": [
+            {
+                "dish_id": pc["id"],
+                "name": pc["name"],
+                "family": "Peanut Chikki",
+                "restaurant_id": rest["id"],
+                "restaurant_name": rest["name"],
+                "price": pc["price"],
+                "veg_type": pc["veg_type"],
+                "allergens": list(pc["allergens"]),
+            }
+        ]
+    }
+    _, text_tn = asyncio.run(agent_mod.collect_agent_events(tn_chat_user, f"add Peanut Chikki from {rest['name']}", state))
+    assert len(fake.completions.requests) == 0
+    assert "added" in text_tn.lower()
+    assert "tree nut" not in text_tn.lower()
+    assert core.view_cart(tn_chat_user.id)["items"][0]["dish_id"] == pc["id"]
+
+    # 2) peanut allergy profile: filtered out of search, disabled in menu, rejected by core AND MCP.
+    pn_tok, pn_u = eval_token(client, {"city": rest["city"], "diet": "any", "allergens": ["peanut"]})
+    search_pn = core.search_restaurants(pn_u["id"], city=rest["city"], query="Peanut Chikki", limit=5)
+    assert all(
+        d["dish_id"] != pc["id"]
+        for r in search_pn["restaurants"]
+        for d in r["top_dishes"]
+    )
+    menu_pn = core.get_menu(pn_u["id"], rest["id"])
+    pc_pub_pn = next(d for d in menu_pn["dishes"] if d["id"] == pc["id"])
+    assert pc_pub_pn["can_add"] is False
+    assert "peanut" in (pc_pub_pn["block_reason"] or "").lower()
+
+    mcp_res = mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {"name": "add_to_cart", "arguments": {"dish_id": pc["id"], "quantity": 1}},
+        },
+        token=pn_tok,
+    )
+    assert mcp_res.status_code == 200
+    body = mcp_res.json()["result"]
+    assert body["isError"] is True
+    assert body["structuredContent"]["error"] == "UNSAFE_ITEM"
+    assert any("peanut" in r for r in body["structuredContent"]["reasons"])
+
+
+def test_tree_nut_dish_never_addable_under_tree_nut_allergy(core, seed):
+    nut_dish = next(
+        d for d in seed.dishes
+        if "tree_nut" in (d.get("allergens") or []) and seed.restaurant(d["restaurant_id"])["is_open"]
+    )
+    rest = seed.restaurant(nut_dish["restaurant_id"])
+    user = make_user(city=rest["city"], diet="any", allergens=["tree_nut"])
+    search = core.search_restaurants(user.id, city=rest["city"], limit=50)
+    assert all(
+        "tree_nut" not in (d.get("allergens") or []) and d.get("can_add") is True
+        for r in search["restaurants"]
+        for d in r["top_dishes"]
+    )
+    menu = core.get_menu(user.id, rest["id"])
+    dish_pub = next(d for d in menu["dishes"] if d["id"] == nut_dish["id"])
+    assert dish_pub["can_add"] is False
+    assert "tree_nut" in (dish_pub["block_reason"] or "").lower()
+    rej = core.add_to_cart(user.id, nut_dish["id"], 1)
+    assert rej["ok"] is False and rej["error"] == "UNSAFE_ITEM"
+
+
+def test_openai_enforces_jain_filter_and_replaces_mismatched_summary(monkeypatch, seed):
+    # LLM forgets diet='jain' and invents wrong count/ETA + peanut-as-tree-nut claim
+    stream1 = _FakeStream(
+        [
+            _chunk(
+                tool_calls=[_tool_delta(0, id="call_j1", name="search_restaurants", arguments='{"city": "Delhi", "limit": 8}')],
+                finish_reason="tool_calls",
+            )
+        ]
+    )
+    stream2 = _FakeStream(
+        [
+            _chunk(
+                content="Found 9 places in Delhi with ETA 99 min. Peanut Chikki is unsafe for your tree nut allergy.",
+                finish_reason="stop",
+            )
+        ]
+    )
+    stream3 = _FakeStream(
+        [
+            _chunk(
+                content="Found 9 places in Delhi with ETA 99 min.",
+                finish_reason="stop",
+            )
+        ]
+    )
+    agent_mod, _ = _patch_openai(monkeypatch, [stream1, stream2, stream3])
+    user = make_user(city="Delhi", diet="any", allergens=["tree_nut"])
+    meter = agent_mod.LatencyMeter()
+    runner = agent_mod.ToolRunner(user.id, meter)
+
+    async def run_direct():
+        evs = []
+        async for ev in agent_mod._openai_engine(
+            agent_mod._user_dict(user), "show me light jain lunch ideas", {}, [], runner, meter
+        ):
+            evs.append(ev)
+        return evs
+
+    events = asyncio.run(run_direct())
+    text = "".join(d.get("text", "") for n, d in events if n == "token")
+    sr = next(d for n, d in events if n == "tool_result" and d["name"] == "search_restaurants")
+    assert sr["arguments"]["diet"] == "jain"
+    assert sr["arguments"]["exclude_desserts"] is True
+    assert sr["arguments"]["limit"] == 5
+    assert text == sr["result"]["summary"]
+    assert "99 min" not in text
+    assert "9 places" not in text
+    assert "peanut" not in text.lower()

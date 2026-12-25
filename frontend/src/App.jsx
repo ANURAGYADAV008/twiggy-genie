@@ -44,6 +44,18 @@ const SUGGESTIONS = [
 let idCounter = 0;
 const nextId = (prefix) => `${prefix}-${Date.now()}-${++idCounter}`;
 
+const NON_SEARCH_RE =
+  /^\s*(yes|yeah|yep|yup|y|no|nope|nah|ok|okay|sure|confirm|cancel|clear(?:\s+my)?\s+cart|view(?:\s+my)?\s+cart|show(?:\s+my)?\s+cart|my\s+cart|preview(?:\s+my)?\s+order|preview\s+order|checkout|track(?:\s+my)?\s+order|status)\b/i;
+
+function isSearchTurnPrompt(text) {
+  const s = String(text || "").trim();
+  if (!s || NON_SEARCH_RE.test(s)) return false;
+  if (/^\s*(?:add|put)\b/i.test(s) && /\bfrom\b/i.test(s)) return false;
+  return /\b(?:recommend|suggest|alternative|search|find|show|browse|list|restaurants?|places?|spots?|spicy|mild|light|jain|veg|vegetarian|biryani|dosa|paneer|idli|dessert|sweet|noodles|chinese|south\s+indian|north\s+indian|street\s+food|seafood|healthy|under|below|within|budget|lunch|dinner|breakfast|snack|menu|options?)\b/i.test(
+    s
+  );
+}
+
 function clearUrlHash() {
   try {
     if (typeof window !== "undefined" && window.location.hash) {
@@ -443,7 +455,16 @@ export default function App() {
 
       const assistantId = nextId("a");
       const now = Date.now();
-      const assistantMsg = { id: assistantId, role: "assistant", text: "", ts: now, streaming: true, trace: [] };
+      const expectsCards = source === "user" && isSearchTurnPrompt(text);
+      const assistantMsg = {
+        id: assistantId,
+        role: "assistant",
+        text: "",
+        ts: now,
+        streaming: true,
+        expectsCards,
+        trace: [],
+      };
 
       if (source === "action") {
         const prefix = actionLabel ? [{ id: nextId("act"), role: "action", label: actionLabel, ts: now }] : [];
@@ -482,6 +503,7 @@ export default function App() {
         } else if (event === "tool_call") {
           const item = {
             id: data?.id || nextId("call"),
+            messageId: assistantId,
             name: data?.name || "tool",
             arguments: data?.arguments || {},
             step: data?.step,
@@ -491,7 +513,7 @@ export default function App() {
           setTrace((prev) => [...prev.filter((t) => t.id !== item.id), item]);
         } else if (event === "tool_result") {
           const merge = (t) =>
-            t.id === data?.id
+            t.id === data?.id && (!t.messageId || t.messageId === assistantId)
               ? {
                   ...t,
                   running: false,
