@@ -122,8 +122,48 @@ export default function App() {
   ttsRef.current = tts;
   const sendRef = useRef(null);
   const recognitionRef = useRef(null);
+  const wantListeningRef = useRef(false);
+  const voiceBufferRef = useRef("");
+  const silenceTimerRef = useRef(null);
+  const voiceSendingRef = useRef(false);
+  const voiceRestartTimerRef = useRef(null);
   const chatScrollRef = useRef(null);
   const textareaRef = useRef(null);
+
+  const clearVoiceSilenceTimer = () => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  };
+
+  const clearVoiceRestartTimer = () => {
+    if (voiceRestartTimerRef.current) {
+      clearTimeout(voiceRestartTimerRef.current);
+      voiceRestartTimerRef.current = null;
+    }
+  };
+
+  const stopVoice = () => {
+    wantListeningRef.current = false;
+    clearVoiceSilenceTimer();
+    clearVoiceRestartTimer();
+    voiceBufferRef.current = "";
+    voiceSendingRef.current = false;
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      try {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        rec.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    setListening(false);
+  };
 
   // -------------------------------------------------------------------------
   // Boot: load meta + resume saved session
@@ -157,6 +197,36 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Stop voice recognition and drop pending timers when the app unmounts.
+  useEffect(
+    () => () => {
+      wantListeningRef.current = false;
+      if (silenceTimerRef.current) {
+        clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = null;
+      }
+      if (voiceRestartTimerRef.current) {
+        clearTimeout(voiceRestartTimerRef.current);
+        voiceRestartTimerRef.current = null;
+      }
+      const rec = recognitionRef.current;
+      recognitionRef.current = null;
+      if (rec) {
+        try {
+          rec.onresult = null;
+          rec.onerror = null;
+          rec.onend = null;
+          rec.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      voiceBufferRef.current = "";
+      voiceSendingRef.current = false;
+    },
+    []
+  );
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -235,15 +305,7 @@ export default function App() {
 
   const logout = () => {
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.onend = null;
-        recognitionRef.current.stop();
-      } catch {
-        /* ignore */
-      }
-    }
-    setListening(false);
+    stopVoice();
     clearToken();
     setUser(null);
     setMessages([]);
@@ -265,6 +327,7 @@ export default function App() {
   const newChat = () => {
     if (busy) return;
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopVoice();
     setMessages([]);
     setTrace([]);
     setSessionId(null);
@@ -497,62 +560,173 @@ export default function App() {
       setNotice("Voice input isn't supported in this browser — try Chrome or Edge, or just type.");
       return;
     }
-    if (listening && recognitionRef.current) {
+
+    const finishVoiceTurn = () => {
+      clearVoiceSilenceTimer();
+      clearVoiceRestartTimer();
+      wantListeningRef.current = false;
+      const text = voiceBufferRef.current.trim();
+      voiceBufferRef.current = "";
+      const active = recognitionRef.current;
+      recognitionRef.current = null;
+      if (active) {
+        try {
+          active.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      setListening(false);
+      setInput("");
+      if (!text || voiceSendingRef.current) return;
+      voiceSendingRef.current = true;
+      sendRef.current?.(text);
+    };
+
+    // Tapping the mic mid-turn finishes immediately and sends the accumulated transcript.
+    if (wantListeningRef.current) {
+      finishVoiceTurn();
+      return;
+    }
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.speaking) {
+        setNotice("Voice replies are still speaking — tap the mic again in a moment.");
+        return;
+      }
+    }
+
+    const stale = recognitionRef.current;
+    if (stale) {
+      recognitionRef.current = null;
       try {
-        recognitionRef.current.stop();
+        stale.onresult = null;
+        stale.onerror = null;
+        stale.onend = null;
+        stale.stop();
       } catch {
         /* ignore */
       }
-      setListening(false);
-      return;
     }
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+
     const rec = new SR();
     rec.lang = "en-IN";
     rec.interimResults = true;
-    rec.continuous = false;
+    rec.continuous = true;
     rec.maxAlternatives = 1;
-    let finalText = "";
-    let manualStop = false;
+
+    let interimText = "";
+
+    const appendFinal = (transcript) => {
+      const piece = String(transcript || "").trim();
+      if (!piece) return;
+      if (!voiceBufferRef.current) {
+        voiceBufferRef.current = piece;
+      } else {
+        voiceBufferRef.current = `${voiceBufferRef.current.replace(/\s+$/, "")} ${piece}`;
+      }
+    };
+
+    const currentDisplay = () => [voiceBufferRef.current.trim(), interimText.trim()].filter(Boolean).join(" ");
+
+    const scheduleSilenceCheck = () => {
+      clearVoiceSilenceTimer();
+      const trimmed = voiceBufferRef.current.trim();
+      const quickReply = /^(yes|no|yeah|cancel|confirm)$/i.test(trimmed);
+      silenceTimerRef.current = setTimeout(
+        () => {
+          silenceTimerRef.current = null;
+          finishVoiceTurn();
+        },
+        quickReply ? 700 : 1400
+      );
+    };
+
     rec.onresult = (event) => {
+      if (recognitionRef.current !== rec || !wantListeningRef.current) return;
       let interim = "";
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const transcript = event.results[i][0]?.transcript || "";
-        if (event.results[i].isFinal) finalText += transcript;
+      const results = event?.results || [];
+      const start = Number.isFinite(event?.resultIndex) ? event.resultIndex : 0;
+      for (let i = start; i < results.length; i += 1) {
+        const res = results[i];
+        const transcript = res?.[0]?.transcript || "";
+        if (res?.isFinal) appendFinal(transcript);
         else interim += transcript;
       }
-      setInput((finalText + interim).trimStart());
+      interimText = interim;
+      setInput(currentDisplay());
+      scheduleSilenceCheck();
     };
+
     rec.onerror = (event) => {
+      if (recognitionRef.current !== rec) return;
+      const error = event?.error || "";
+      if (error === "no-speech" || error === "aborted") {
+        // Keep the buffer/timer; onend restarts if the user is still listening.
+        return;
+      }
+      wantListeningRef.current = false;
+      clearVoiceSilenceTimer();
+      clearVoiceRestartTimer();
+      voiceBufferRef.current = "";
+      setInput("");
       setListening(false);
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+      if (error === "not-allowed" || error === "service-not-allowed") {
         setNotice("Microphone permission was denied. Allow mic access and try again.");
-      } else if (event.error !== "aborted" && event.error !== "no-speech") {
-        setNotice(`Voice input error: ${event.error}`);
+      } else {
+        setNotice(`Voice input error: ${error}`);
       }
     };
+
     rec.onend = () => {
-      setListening(false);
+      if (recognitionRef.current !== rec) return;
       recognitionRef.current = null;
-      const transcript = finalText.trim();
-      if (transcript && !manualStop) {
-        sendRef.current?.(transcript);
-      } else if (!transcript) {
-        setInput("");
+      interimText = "";
+      if (wantListeningRef.current && !voiceSendingRef.current) {
+        // Chrome can end a session on its own; restart and keep accumulating into the same buffer.
+        clearVoiceRestartTimer();
+        voiceRestartTimerRef.current = setTimeout(() => {
+          voiceRestartTimerRef.current = null;
+          if (!wantListeningRef.current || voiceSendingRef.current) return;
+          if (recognitionRef.current && recognitionRef.current !== rec) return;
+          recognitionRef.current = rec;
+          try {
+            rec.start();
+            setListening(true);
+          } catch (err) {
+            if (/already started/i.test(String(err?.message || err))) return;
+            recognitionRef.current = null;
+            wantListeningRef.current = false;
+            clearVoiceSilenceTimer();
+            setListening(false);
+            setInput(voiceBufferRef.current.trim());
+          }
+        }, 150);
+        return;
       }
+      clearVoiceSilenceTimer();
+      setListening(false);
     };
-    const originalStop = rec.stop.bind(rec);
-    rec.stop = () => {
-      manualStop = true;
-      originalStop();
-    };
+
+    clearVoiceSilenceTimer();
+    clearVoiceRestartTimer();
+    wantListeningRef.current = true;
+    voiceBufferRef.current = "";
+    voiceSendingRef.current = false;
     recognitionRef.current = rec;
     try {
       rec.start();
       setListening(true);
       setNotice("");
-    } catch {
+    } catch (err) {
+      recognitionRef.current = null;
+      wantListeningRef.current = false;
+      clearVoiceSilenceTimer();
       setListening(false);
+      if (!/already started/i.test(String(err?.message || err))) {
+        setNotice("Could not start voice input. Check your microphone and try again.");
+      }
     }
   };
 
