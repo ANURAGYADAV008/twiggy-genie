@@ -1610,3 +1610,25 @@ def test_hyderabad_veg_dessert_under_150_returns_nearest_alternative_184(monkeyp
     assert "₹184" in text
     assert res["nearest_alternative"]["dish_name"] in text
     assert res["nearest_alternative"]["restaurant_name"] in text
+
+
+
+def test_mcp_cors_preflight_and_auth_preserved(client):
+    pre = client.options(
+        "/mcp",
+        headers={
+            "Origin": "http://127.0.0.1:6274",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization, Content-Type",
+        },
+    )
+    assert pre.status_code == 200
+    assert pre.headers.get("access-control-allow-origin") == "http://127.0.0.1:6274"
+    assert "POST" in (pre.headers.get("access-control-allow-methods") or "")
+
+    unauth = client.post(
+        "/mcp",
+        headers={"Origin": "http://127.0.0.1:6274", "Accept": "application/json, text/event-stream"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    )
+    assert unauth.status_code == 401
