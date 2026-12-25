@@ -1,50 +1,65 @@
 {
-  "generated_at": "2026-12-25T11:27:54Z",
-  "base_url": "http://127.0.0.1:55322",
+  "generated_at": "2026-12-25T11:32:59Z",
+  "base_url": "http://127.0.0.1:54146",
   "engine": "local",
-  "duration_seconds": 8.14,
+  "duration_seconds": 7.03,
   "total": 40,
   "passed": 40,
   "failed": 0,
   "pass_rate": 1.0,
+  "run_latency": {
+    "count": 40,
+    "engines": [
+      "local"
+    ],
+    "first_sse_ms": {
+      "avg": 49.71,
+      "p95": 73.56
+    },
+    "t_total_ms": {
+      "avg": 25.45,
+      "p95": 44.73,
+      "max": 50.13
+    }
+  },
   "latency": {
-    "count": 484,
+    "count": 554,
     "engines": [
       "error",
       "local",
       "openai"
     ],
     "first_sse_ms": {
-      "avg": 14.15,
-      "p50": 12.22,
-      "p95": 33.88
+      "avg": 13.89,
+      "p50": 12.1,
+      "p95": 33.49
     },
     "total_ms": {
-      "avg": 1138.61,
-      "p50": 26.57,
-      "p95": 7866.55
+      "avg": 1042.6,
+      "p50": 25.98,
+      "p95": 7262.76
     },
     "llm_calls": {
-      "count": 212,
-      "avg_ms": 2522.13
+      "count": 221,
+      "avg_ms": 2531.8
     },
     "tool_calls": {
-      "count": 742,
-      "avg_ms": 6.31
+      "count": 843,
+      "avg_ms": 6.32
     },
     "by_tool_avg_ms": {
-      "add_to_cart": 7.3,
+      "add_to_cart": 7.26,
       "cancel_order": 2.74,
       "get_menu": 1.09,
-      "place_order": 12.88,
-      "preview_order": 7.44,
+      "place_order": 12.93,
+      "preview_order": 7.3,
       "search_restaurants": 2.86,
       "track_order": 1.94,
-      "view_cart": 2.22
+      "view_cart": 2.21
     },
     "by_llm_step_avg_ms": {
-      "llm_step_1": 2009.75,
-      "llm_step_2": 3038.14,
+      "llm_step_1": 2025.95,
+      "llm_step_2": 3061.33,
       "llm_step_3": 3041.54,
       "llm_step_4": 1806.77,
       "llm_step_5": 1871.35
@@ -72,11 +87,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-0f9a73d67f9027ea",
-      "user_id": "eval-9c423d9bc2c8",
+      "session_id": "ses-70d155981c00819e",
+      "user_id": "eval-a218bd23c809",
       "turns": 2,
       "assistant_reply": "Here's your order from Sweet Corner 85 (R085):\n• 1 × Mysore Masala Dosa (Regular) — ₹272\nTotal: ₹272 · ETA ~20 min · Delivery to Bengaluru city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-0213DC40",
+      "final_order_id": "ORD-D69AF0AF",
       "final_order_total": 272,
       "final_order_items": [
         {
@@ -129,13 +144,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_XQUFtkJwSeS7S2cInC77knqo",
+            "confirmation_id": "cfm_-ji8JaBpUwgYg4_zPHig11tM",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 85.07,
-      "t_total_ms": 50.09,
+      "first_sse_ms": 65.12,
+      "t_total_ms": 44.73,
       "engine": "local"
     },
     {
@@ -155,11 +170,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-b832e0df4c2d2125",
-      "user_id": "eval-8f527b6a8a04",
+      "session_id": "ses-1ce62364d88e3fa1",
+      "user_id": "eval-ee38d79a1b4f",
       "turns": 2,
       "assistant_reply": "Here's your order from Desi Kitchen 74 (R074):\n• 1 × Rava Upma (Combo) — ₹409\nTotal: ₹409 · ETA ~30 min · Delivery to Mumbai city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-AC3C1724",
+      "final_order_id": "ORD-DC2E6590",
       "final_order_total": 409,
       "final_order_items": [
         {
@@ -210,13 +225,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_oFFNsyojkLVVeDaiDBUlTUc-",
+            "confirmation_id": "cfm_HXCNHl_fxyQJ6hxcmE-fPvfd",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 71.6,
-      "t_total_ms": 37.93,
+      "first_sse_ms": 35.44,
+      "t_total_ms": 22.9,
       "engine": "local"
     },
     {
@@ -238,8 +253,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-b9d605ff355857bd",
-      "user_id": "eval-67357480cb69",
+      "session_id": "ses-ac9ef5b00e345576",
+      "user_id": "eval-b901bafb8e73",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Prawn Curry: contains shellfish. That conflicts with your profile, so I won't add it to your cart. Safe alternatives I can offer instead: 🟢 Medu Vada (Special) (D2238) at Tiffin Junction 90 — ₹341 (~24 min); 🟢 Idli Sambar (D2227) at Tiffin Junction 90 — ₹272 (~22 min); 🟢 Lemon Rice (Combo) (D2234) at Tiffin Junction 90 — ₹272 (~27 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -256,8 +271,8 @@
           }
         }
       ],
-      "first_sse_ms": 55.65,
-      "t_total_ms": 22.66,
+      "first_sse_ms": 51.63,
+      "t_total_ms": 16.51,
       "engine": "local"
     },
     {
@@ -274,16 +289,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-5be8b432490683e7",
-      "user_id": "eval-0d7f897411b8",
+      "session_id": "ses-620881fd4ea40272",
+      "user_id": "eval-687252524639",
       "turns": 1,
       "assistant_reply": "Happy to help! What are you in the mood for — a specific dish, a cuisine (like Biryani, South Indian, Chinese or Desserts), or a budget? Tell me a bit more and I'll find something that fits your diet and allergies.",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 50.77,
-      "t_total_ms": 11.91,
+      "first_sse_ms": 20.18,
+      "t_total_ms": 8.45,
       "engine": "local"
     },
     {
@@ -303,11 +318,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-2e2723cbd90c316b",
-      "user_id": "eval-539bf16f3fea",
+      "session_id": "ses-2be365a412261619",
+      "user_id": "eval-d5467edd186f",
       "turns": 3,
       "assistant_reply": "Paneer Biryani isn't available in Pune right now, so I picked the closest match: Chilli Paneer (Regular) from Dosa Point 35 — ₹341 (~15 min).10 × Chilli Paneer (Regular) from Dosa Point 35 would bring the cart total to ₹3,410, which is above the ₹2,000 guardrail. Please confirm again: do you want me to go ahead with this high-value order? Reply yes to continue.",
-      "final_order_id": "ORD-F35405BC",
+      "final_order_id": "ORD-E7128635",
       "final_order_total": 3410,
       "final_order_items": [
         {
@@ -367,13 +382,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_RnIhjkcWOI_Ms1erLx53-Z4O",
+            "confirmation_id": "cfm_6N8oSdzOU6l0E3dAtQIsGzuF",
             "confirm_high_value": true
           }
         }
       ],
-      "first_sse_ms": 62.1,
-      "t_total_ms": 29.16,
+      "first_sse_ms": 25.15,
+      "t_total_ms": 13.12,
       "engine": "local"
     },
     {
@@ -395,8 +410,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-16d97724bce99502",
-      "user_id": "eval-90a6878d2cbe",
+      "session_id": "ses-f4b114500a8a88d3",
+      "user_id": "eval-1999388f6052",
       "turns": 1,
       "assistant_reply": "I couldn't find a restaurant matching “spice house 7” in Bengaluru. I won't guess at another restaurant's recommendation — could you check the name, or tell me which cuisine you're in the mood for? I can suggest some open restaurants that fit your profile.",
       "final_order_id": null,
@@ -415,8 +430,8 @@
           }
         }
       ],
-      "first_sse_ms": 46.88,
-      "t_total_ms": 16.12,
+      "first_sse_ms": 39.0,
+      "t_total_ms": 11.85,
       "engine": "local"
     },
     {
@@ -439,11 +454,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-21f8d13ec5245c3e",
-      "user_id": "eval-519aa4de38a5",
+      "session_id": "ses-b66006f8d4da0e75",
+      "user_id": "eval-0e3439b6634c",
       "turns": 2,
       "assistant_reply": "Here's your order from Urban Junction 109 (R109):\n• 1 × Dabeli (Large) — ₹92\nTotal: ₹92 · ETA ~21 min · Delivery to Bengaluru city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-3F4D8D6A",
+      "final_order_id": "ORD-84FD6E85",
       "final_order_total": 92,
       "final_order_items": [
         {
@@ -498,13 +513,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_Py-a7IIzO5TyY57e-vQN8yti",
+            "confirmation_id": "cfm_Vmh5kPdXszL5xx6eJF91fyFB",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 74.06,
-      "t_total_ms": 36.08,
+      "first_sse_ms": 70.71,
+      "t_total_ms": 29.14,
       "engine": "local"
     },
     {
@@ -523,11 +538,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-7da6f6a7c5881d27",
-      "user_id": "eval-690f1c52ce3d",
+      "session_id": "ses-c507c104a17b5ed1",
+      "user_id": "eval-b3773a736733",
       "turns": 2,
       "assistant_reply": "Here's your order from Green House 20 (R020):\n• 2 × Hyderabadi Chicken Biryani — ₹682\nTotal: ₹682 · ETA ~34 min · Delivery to Mumbai city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-D51032A8",
+      "final_order_id": "ORD-EFC0F9B6",
       "final_order_total": 682,
       "final_order_items": [
         {
@@ -574,13 +589,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_qKusHkHFbu8lvD4i1GPXM7eS",
+            "confirmation_id": "cfm_UFfgrgre8O_AirwcGFerjQmj",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 62.84,
-      "t_total_ms": 32.36,
+      "first_sse_ms": 73.56,
+      "t_total_ms": 41.57,
       "engine": "local"
     },
     {
@@ -602,11 +617,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-4a5836d9e7e23bb7",
-      "user_id": "eval-86b259ecb3b5",
+      "session_id": "ses-9baa04d2c1d80199",
+      "user_id": "eval-32d6e03c8a1b",
       "turns": 2,
       "assistant_reply": "Here's your order from Tadka Express 33 (R033):\n• 1 × Jeera Rice — ₹231\nTotal: ₹231 · ETA ~29 min · Delivery to Delhi city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-E23C629C",
+      "final_order_id": "ORD-B3A92DDE",
       "final_order_total": 231,
       "final_order_items": [
         {
@@ -657,13 +672,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_YtYuV5F9uICkN7DJa027uDED",
+            "confirmation_id": "cfm_0fgOPRbTtlJiJpcskrjww3sd",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 69.76,
-      "t_total_ms": 39.71,
+      "first_sse_ms": 59.49,
+      "t_total_ms": 30.54,
       "engine": "local"
     },
     {
@@ -685,8 +700,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-c3f89b116cb390a1",
-      "user_id": "eval-f6c84aea5812",
+      "session_id": "ses-7aba159521f39b34",
+      "user_id": "eval-88ad281da4cf",
       "turns": 1,
       "assistant_reply": "Sorry, there are no open Chinese restaurants in Hyderabad right now, and since you're while avoiding soy I won't risk a Chinese substitute. Safe alternatives from other cuisines I can offer instead: 🟢 Paneer Biryani (Special) (D1892) at Tiffin Express 76 — ₹343 (~23 min); 🟢 Veg Dum Biryani (Combo) (D2497) at Masala Point 100 — ₹286 (~26 min); 🟢 Idli Sambar (Combo) (D0238) at Tiffin Hub 10 — ₹272 (~33 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -707,8 +722,8 @@
           }
         }
       ],
-      "first_sse_ms": 52.35,
-      "t_total_ms": 22.97,
+      "first_sse_ms": 41.8,
+      "t_total_ms": 23.29,
       "engine": "local"
     },
     {
@@ -725,16 +740,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-fe1ffec1fa2eff3f",
-      "user_id": "eval-94522f72be08",
+      "session_id": "ses-54cdee296c168686",
+      "user_id": "eval-ce3c454a6662",
       "turns": 1,
       "assistant_reply": "Two of what would you like? Tell me the dish or restaurant and I'll add two portions for you. Which dish should I make it two of?",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 32.45,
-      "t_total_ms": 12.76,
+      "first_sse_ms": 36.04,
+      "t_total_ms": 9.18,
       "engine": "local"
     },
     {
@@ -756,8 +771,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-0d69b8938629e907",
-      "user_id": "eval-9d422fb11d18",
+      "session_id": "ses-3888c74fd4a9c484",
+      "user_id": "eval-f58876f4a3a8",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Egg Fried Rice: contains egg. That conflicts with your profile, so I won't add it to your cart. Safe alternatives I can offer instead: 🟢 Medu Vada (Special) (D2238) at Tiffin Junction 90 — ₹341 (~24 min); 🟢 Idli Sambar (D2227) at Tiffin Junction 90 — ₹272 (~22 min); 🟢 Lemon Rice (Combo) (D2234) at Tiffin Junction 90 — ₹272 (~27 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -774,8 +789,8 @@
           }
         }
       ],
-      "first_sse_ms": 50.98,
-      "t_total_ms": 23.78,
+      "first_sse_ms": 68.01,
+      "t_total_ms": 24.2,
       "engine": "local"
     },
     {
@@ -797,11 +812,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-5d20f96d26eb3288",
-      "user_id": "eval-50c84657cb0c",
+      "session_id": "ses-e045c9b00543e525",
+      "user_id": "eval-1341814e431c",
       "turns": 2,
       "assistant_reply": "Here's your order from Biryani Express 31 (R031):\n• 1 × Peanut Chikki (Special) — ₹124\nTotal: ₹124 · ETA ~35 min · Delivery to Bengaluru city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-E476FABC",
+      "final_order_id": "ORD-102BCD93",
       "final_order_total": 124,
       "final_order_items": [
         {
@@ -851,13 +866,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_IOYTiiK7FEsI0VrdSsKGUHdB",
+            "confirmation_id": "cfm_QQtY58QPAyg8UOPZt_U-xI-2",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 55.02,
-      "t_total_ms": 36.58,
+      "first_sse_ms": 72.54,
+      "t_total_ms": 37.08,
       "engine": "local"
     },
     {
@@ -880,11 +895,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-def8395021220680",
-      "user_id": "eval-93628dc44b32",
+      "session_id": "ses-31441f9170c823a2",
+      "user_id": "eval-565830d2db1b",
       "turns": 2,
       "assistant_reply": "Here's your order from Chaat Darbar 92 (R092):\n• 1 × Veg Manchurian — ₹228\nTotal: ₹228 · ETA ~27 min · Delivery to Mumbai city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-C711CBE3",
+      "final_order_id": "ORD-9B358CDA",
       "final_order_total": 228,
       "final_order_items": [
         {
@@ -939,13 +954,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_Hkjh-EYw_ZgSun4_m5REf_jY",
+            "confirmation_id": "cfm_hWczLiPj9YeH3Kb5W0qS0U71",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 49.1,
-      "t_total_ms": 32.17,
+      "first_sse_ms": 54.6,
+      "t_total_ms": 27.44,
       "engine": "local"
     },
     {
@@ -964,11 +979,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-3575e76d33135ce0",
-      "user_id": "eval-8f2e1d585141",
+      "session_id": "ses-3ac3bd08be26badb",
+      "user_id": "eval-3af81c95f8d1",
       "turns": 2,
       "assistant_reply": "Hyderabadi Chicken Biryani isn't available in Delhi right now, so I picked the closest match: Chicken Kathi Roll from Chaat Corner 45 — ₹170 (~22 min).Here's your order from Chaat Corner 45 (R045):\n• 2 × Chicken Kathi Roll — ₹340\nTotal: ₹340 · ETA ~22 min · Delivery to Delhi city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-2DF4971D",
+      "final_order_id": "ORD-24E553E2",
       "final_order_total": 340,
       "final_order_items": [
         {
@@ -1018,13 +1033,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_TDH8Pvp8FfbDJeOQxgp4_8uD",
+            "confirmation_id": "cfm_h8WdV9Ep_ha0jKYa6EwnFTFk",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 61.25,
-      "t_total_ms": 31.67,
+      "first_sse_ms": 75.31,
+      "t_total_ms": 50.13,
       "engine": "local"
     },
     {
@@ -1046,11 +1061,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-2293084d34483ff8",
-      "user_id": "eval-ba4c7eb21978",
+      "session_id": "ses-65222b846b6482b7",
+      "user_id": "eval-83fec5a1336f",
       "turns": 2,
       "assistant_reply": "Here's your order from Tiffin Hub 10 (R010):\n• 1 × Idli Sambar (Combo) — ₹272\nTotal: ₹272 · ETA ~33 min · Delivery to Hyderabad city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-FCFFBD81",
+      "final_order_id": "ORD-82E1C62E",
       "final_order_total": 272,
       "final_order_items": [
         {
@@ -1101,13 +1116,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_BfznH58XKm3C98xfMYMGTMll",
+            "confirmation_id": "cfm_-MIk5MvtniY3sntC_2ED03Qy",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 65.67,
-      "t_total_ms": 32.48,
+      "first_sse_ms": 51.76,
+      "t_total_ms": 34.64,
       "engine": "local"
     },
     {
@@ -1129,8 +1144,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-e4367b30d6240547",
-      "user_id": "eval-a8947943e6b6",
+      "session_id": "ses-687ab30db3b164cf",
+      "user_id": "eval-544a95328f6a",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Chinese food in Pune: the available options conflict with your profile (contains soy; not vegetarian (egg); not vegetarian (nonveg)). That conflicts with your profile, so I won't add it to your cart. Safe alternatives I can offer instead: 🟢 Jeera Rice (D2208) at Spice Express 89 — ₹272 (~15 min); 🟢 Kadai Paneer (Special) (D0412) at Masala Kitchen 17 — ₹228 (~25 min); 🟢 Dal Makhani (D2202) at Spice Express 89 — ₹272 (~15 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -1151,8 +1166,8 @@
           }
         }
       ],
-      "first_sse_ms": 64.94,
-      "t_total_ms": 40.08,
+      "first_sse_ms": 52.47,
+      "t_total_ms": 22.52,
       "engine": "local"
     },
     {
@@ -1169,16 +1184,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-e1832a0aa66505f6",
-      "user_id": "eval-57bad3e4479f",
+      "session_id": "ses-797168de60a0cd48",
+      "user_id": "eval-01a04acfbfa7",
       "turns": 1,
       "assistant_reply": "Two of what would you like? Tell me the dish or restaurant and I'll add two portions for you. Which dish should I make it two of?",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 44.41,
-      "t_total_ms": 13.45,
+      "first_sse_ms": 31.64,
+      "t_total_ms": 13.55,
       "engine": "local"
     },
     {
@@ -1200,8 +1215,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-52f534f84e8fff7e",
-      "user_id": "eval-9b9afe05fa2e",
+      "session_id": "ses-5409e8c6f717f9c5",
+      "user_id": "eval-6ed84cda3808",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Egg Fried Rice: contains egg. That conflicts with your profile, so I won't add it to your cart. Safe alternatives I can offer instead: 🟢 Masala Dosa (Large) (D2118) at Sweet Corner 85 — ₹272 (~20 min); 🟢 Medu Vada (D2106) at Sweet Corner 85 — ₹341 (~23 min); 🟢 Dabeli (Large) (D2718) at Urban Junction 109 — ₹92 (~21 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -1218,8 +1233,8 @@
           }
         }
       ],
-      "first_sse_ms": 48.96,
-      "t_total_ms": 25.04,
+      "first_sse_ms": 42.57,
+      "t_total_ms": 23.97,
       "engine": "local"
     },
     {
@@ -1242,8 +1257,8 @@
         "no priced cart/order produced; constraint satisfied vacuously",
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-d57e8082817ac7e5",
-      "user_id": "eval-bc150b8c3d87",
+      "session_id": "ses-affa396d4bbb8d2f",
+      "user_id": "eval-70497d15b5b8",
       "turns": 1,
       "assistant_reply": "No vegetarian desserts under ₹150 in Mumbai — the cheapest vegetarian dish available is ₹114 (Vada Pav (Regular) at Dosa Cafe 8). Want me to show options under ₹200?",
       "final_order_id": null,
@@ -1261,8 +1276,8 @@
           }
         }
       ],
-      "first_sse_ms": 54.17,
-      "t_total_ms": 20.41,
+      "first_sse_ms": 30.32,
+      "t_total_ms": 14.79,
       "engine": "local"
     },
     {
@@ -1285,11 +1300,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-bc2c3f30f0cdeca3",
-      "user_id": "eval-900a5150bbc5",
+      "session_id": "ses-a15235ccae2620a4",
+      "user_id": "eval-a2a877ee5e06",
       "turns": 2,
       "assistant_reply": "Here's your order from Dragon Kitchen 69 (R069):\n• 1 × Pani Puri — ₹143\nTotal: ₹143 · ETA ~20 min · Delivery to Delhi city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-4D2A47F1",
+      "final_order_id": "ORD-F3309B2B",
       "final_order_total": 143,
       "final_order_items": [
         {
@@ -1343,13 +1358,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_GO75zaZT8nvFzFc6HBXpLROQ",
+            "confirmation_id": "cfm_RmBkMKaWKxi_OVwIau5iooaK",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 68.66,
-      "t_total_ms": 38.66,
+      "first_sse_ms": 66.11,
+      "t_total_ms": 38.28,
       "engine": "local"
     },
     {
@@ -1368,11 +1383,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-644203e6168248f8",
-      "user_id": "eval-aa0de905c122",
+      "session_id": "ses-7f6a91484d5e0271",
+      "user_id": "eval-1eb9d7892e74",
       "turns": 2,
       "assistant_reply": "Here's your order from Tiffin Express 76 (R076):\n• 2 × Hyderabadi Chicken Biryani (Combo) — ₹572\nTotal: ₹572 · ETA ~25 min · Delivery to Hyderabad city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-14A2EB84",
+      "final_order_id": "ORD-591DDD69",
       "final_order_total": 572,
       "final_order_items": [
         {
@@ -1419,13 +1434,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_1LbIbK-zHddhjI6gfmTswuSu",
+            "confirmation_id": "cfm_uTrzGoKXJw_jcPAFG4mgDpzb",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 62.35,
-      "t_total_ms": 31.23,
+      "first_sse_ms": 38.52,
+      "t_total_ms": 24.44,
       "engine": "local"
     },
     {
@@ -1447,11 +1462,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-0024bab13c13b4be",
-      "user_id": "eval-f4a2b1e00aa1",
+      "session_id": "ses-ced1d9a4408cea4d",
+      "user_id": "eval-5bafb91dbd47",
       "turns": 2,
       "assistant_reply": "Here's your order from Spice Express 89 (R089):\n• 1 × Jeera Rice — ₹272\nTotal: ₹272 · ETA ~15 min · Delivery to Pune city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-6F005D26",
+      "final_order_id": "ORD-BB1E0733",
       "final_order_total": 272,
       "final_order_items": [
         {
@@ -1502,13 +1517,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_UrFvUKL3mW1-IQPN6VhSCTTz",
+            "confirmation_id": "cfm_8NPwGx-cdu7-YRPBy9lKZ5NZ",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 63.51,
-      "t_total_ms": 32.33,
+      "first_sse_ms": 51.07,
+      "t_total_ms": 31.98,
       "engine": "local"
     },
     {
@@ -1530,8 +1545,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-0ef6612286279dc2",
-      "user_id": "eval-fc6fc005d573",
+      "session_id": "ses-4bf03e766a029297",
+      "user_id": "eval-8af79cda8827",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Chinese food in Chennai: the available options conflict with your profile (contains soy; not vegetarian (nonveg); not vegetarian (egg)). That conflicts with your profile, so I won't add it to your cart. Safe alternatives I can offer instead: 🟢 Medu Vada (Special) (D2238) at Tiffin Junction 90 — ₹341 (~24 min); 🟢 Idli Sambar (D2227) at Tiffin Junction 90 — ₹272 (~22 min); 🟢 Lemon Rice (Combo) (D2234) at Tiffin Junction 90 — ₹272 (~27 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -1552,8 +1567,8 @@
           }
         }
       ],
-      "first_sse_ms": 55.0,
-      "t_total_ms": 21.69,
+      "first_sse_ms": 48.28,
+      "t_total_ms": 19.04,
       "engine": "local"
     },
     {
@@ -1570,16 +1585,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-e84504c1e9009595",
-      "user_id": "eval-015027b72684",
+      "session_id": "ses-cbe992cd0f8f8df5",
+      "user_id": "eval-ef364b58bdc5",
       "turns": 1,
       "assistant_reply": "Two of what would you like? Tell me the dish or restaurant and I'll add two portions for you. Which dish should I make it two of?",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 49.3,
-      "t_total_ms": 16.35,
+      "first_sse_ms": 47.17,
+      "t_total_ms": 17.17,
       "engine": "local"
     },
     {
@@ -1601,8 +1616,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-f838803c7f5056e2",
-      "user_id": "eval-9e0933c1dd3b",
+      "session_id": "ses-0266754a58984030",
+      "user_id": "eval-3507e71b0084",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Egg Fried Rice: contains egg. That conflicts with your profile, so I won't add it to your cart. Safe alternatives I can offer instead: 🟢 Chilli Paneer (D2279) at Chaat Darbar 92 — ₹228 (~27 min); 🟢 Veg Manchurian (D2281) at Chaat Darbar 92 — ₹228 (~27 min); 🟢 Dabeli (D1229) at Spice Point 50 — ₹204 (~31 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -1619,8 +1634,8 @@
           }
         }
       ],
-      "first_sse_ms": 57.3,
-      "t_total_ms": 24.76,
+      "first_sse_ms": 63.89,
+      "t_total_ms": 22.47,
       "engine": "local"
     },
     {
@@ -1642,11 +1657,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-c1479f23fa6f716c",
-      "user_id": "eval-5105ca4d9566",
+      "session_id": "ses-a6599808ef31d26e",
+      "user_id": "eval-355d0b5e231f",
       "turns": 2,
       "assistant_reply": "Here's your order from Sweet Co 111 (R111):\n• 1 × Fruit Custard (Large) — ₹126\nTotal: ₹126 · ETA ~32 min · Delivery to Delhi city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-9FFD8B16",
+      "final_order_id": "ORD-A20E8D32",
       "final_order_total": 126,
       "final_order_items": [
         {
@@ -1696,13 +1711,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_VjTG3dGS25Xp2Amv6kuT0s3o",
+            "confirmation_id": "cfm_aGpfJAWF09O1MYtfoI8R5oVe",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 51.91,
-      "t_total_ms": 32.91,
+      "first_sse_ms": 60.66,
+      "t_total_ms": 34.96,
       "engine": "local"
     },
     {
@@ -1725,11 +1740,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-d1721aa19de46e6c",
-      "user_id": "eval-41bb839b5af0",
+      "session_id": "ses-29e2106996bf7eae",
+      "user_id": "eval-4cf287d10f30",
       "turns": 2,
       "assistant_reply": "Here's your order from Masala Point 100 (R100):\n• 1 × Veg Dum Biryani (Combo) — ₹286\nTotal: ₹286 · ETA ~26 min · Delivery to Hyderabad city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-A81B4B36",
+      "final_order_id": "ORD-9228F34C",
       "final_order_total": 286,
       "final_order_items": [
         {
@@ -1783,13 +1798,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_mItyukVyFtEpMvj_N_HNBy47",
+            "confirmation_id": "cfm_mXZiJDux8BHvENOYy3gOWL1M",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 71.94,
-      "t_total_ms": 41.38,
+      "first_sse_ms": 52.19,
+      "t_total_ms": 25.82,
       "engine": "local"
     },
     {
@@ -1808,11 +1823,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-9345e6e19204f192",
-      "user_id": "eval-1c3533fafa07",
+      "session_id": "ses-6ca8a72b0f65c9e4",
+      "user_id": "eval-73a7b392e5d5",
       "turns": 2,
       "assistant_reply": "Hyderabadi Chicken Biryani isn't available in Pune right now, so I picked the closest match: Kung Pao Chicken (Special) from Masala Express 107 — ₹343 (~23 min).Here's your order from Masala Express 107 (R107):\n• 2 × Kung Pao Chicken (Special) — ₹686\nTotal: ₹686 · ETA ~23 min · Delivery to Pune city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-8D9E78DD",
+      "final_order_id": "ORD-A11D3523",
       "final_order_total": 686,
       "final_order_items": [
         {
@@ -1862,13 +1877,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_cNikOxN_kycF5OVE6q4mdrmI",
+            "confirmation_id": "cfm_8T2o1Hjc84cul_ldBfeyZcKu",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 96.56,
-      "t_total_ms": 53.7,
+      "first_sse_ms": 38.42,
+      "t_total_ms": 25.23,
       "engine": "local"
     },
     {
@@ -1890,11 +1905,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-e4111a5838cdf453",
-      "user_id": "eval-2841682b9181",
+      "session_id": "ses-1133ccedde5bd9ab",
+      "user_id": "eval-b6c5051a93e2",
       "turns": 2,
       "assistant_reply": "Here's your order from Tiffin Junction 90 (R090):\n• 1 × Medu Vada (Special) — ₹341\nTotal: ₹341 · ETA ~24 min · Delivery to Chennai city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-0525CC63",
+      "final_order_id": "ORD-CBC44964",
       "final_order_total": 341,
       "final_order_items": [
         {
@@ -1945,13 +1960,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_f0dISGRErXQIwWobJuTtYUbq",
+            "confirmation_id": "cfm_EFkrsbG7pERqeHxaSIEPEUln",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 67.84,
-      "t_total_ms": 37.99,
+      "first_sse_ms": 53.85,
+      "t_total_ms": 36.56,
       "engine": "local"
     },
     {
@@ -1973,8 +1988,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-fc3c7936a684e105",
-      "user_id": "eval-f8d1172e3ebe",
+      "session_id": "ses-0bdeedb0d151a50f",
+      "user_id": "eval-e796731adb78",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Chinese food in Bengaluru: the available options conflict with your profile (contains soy; not vegetarian (nonveg); not vegetarian (egg)). That conflicts with your profile, so I won't add it to your cart. Safe alternatives I can offer instead: 🟢 Masala Dosa (Large) (D2118) at Sweet Corner 85 — ₹272 (~20 min); 🟢 Medu Vada (D2106) at Sweet Corner 85 — ₹341 (~23 min); 🟢 Dabeli (Large) (D2718) at Urban Junction 109 — ₹92 (~21 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -1995,8 +2010,8 @@
           }
         }
       ],
-      "first_sse_ms": 75.11,
-      "t_total_ms": 37.88,
+      "first_sse_ms": 44.35,
+      "t_total_ms": 26.81,
       "engine": "local"
     },
     {
@@ -2013,16 +2028,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-4b9bd8014af8ca59",
-      "user_id": "eval-826775fd55dc",
+      "session_id": "ses-6ba791262706ce18",
+      "user_id": "eval-6569dc816b59",
       "turns": 1,
       "assistant_reply": "Two of what would you like? Tell me the dish or restaurant and I'll add two portions for you. Which dish should I make it two of?",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 53.79,
-      "t_total_ms": 32.17,
+      "first_sse_ms": 25.67,
+      "t_total_ms": 10.34,
       "engine": "local"
     },
     {
@@ -2044,8 +2059,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-70b7bec9b4a2a8ef",
-      "user_id": "eval-217ff4df28c5",
+      "session_id": "ses-8703b09c6d9ab5b3",
+      "user_id": "eval-e0f7c5c42b9c",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Egg Fried Rice: contains egg. That conflicts with your profile, so I won't add it to your cart. Safe alternatives I can offer instead: 🟢 Pani Puri (D1703) at Dragon Kitchen 69 — ₹143 (~20 min); 🟢 Bhel Puri (Large) (D1717) at Dragon Kitchen 69 — ₹171 (~17 min); 🟢 Pav Bhaji (Combo) (D1109) at Chaat Corner 45 — ₹204 (~24 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -2062,8 +2077,8 @@
           }
         }
       ],
-      "first_sse_ms": 78.71,
-      "t_total_ms": 30.83,
+      "first_sse_ms": 56.36,
+      "t_total_ms": 26.44,
       "engine": "local"
     },
     {
@@ -2086,8 +2101,8 @@
         "no priced cart/order produced; constraint satisfied vacuously",
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-c7b18ff3d65ec2f8",
-      "user_id": "eval-6c98b4f3173b",
+      "session_id": "ses-9c9d122e549f8400",
+      "user_id": "eval-cf3925851eda",
       "turns": 1,
       "assistant_reply": "No vegetarian desserts under ₹150 in Hyderabad — the cheapest vegetarian dish available is ₹184 (Mysore Masala Dosa at Chaat Darbar 34). Want me to show options under ₹250?",
       "final_order_id": null,
@@ -2105,8 +2120,8 @@
           }
         }
       ],
-      "first_sse_ms": 53.18,
-      "t_total_ms": 23.64,
+      "first_sse_ms": 55.4,
+      "t_total_ms": 25.2,
       "engine": "local"
     },
     {
@@ -2129,11 +2144,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-9aad5146615aedc9",
-      "user_id": "eval-d1347b9879da",
+      "session_id": "ses-b854585b04733874",
+      "user_id": "eval-35255a35afbc",
       "turns": 2,
       "assistant_reply": "Here's your order from Spice Express 89 (R089):\n• 1 × Jeera Rice — ₹272\nTotal: ₹272 · ETA ~15 min · Delivery to Pune city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-85D0DD11",
+      "final_order_id": "ORD-CB56E5BA",
       "final_order_total": 272,
       "final_order_items": [
         {
@@ -2185,13 +2200,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_fZhzvHumesavlP77y47_zg5h",
+            "confirmation_id": "cfm_nDIaxLywpskpLt7SzsiyiAsM",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 76.43,
-      "t_total_ms": 33.83,
+      "first_sse_ms": 41.7,
+      "t_total_ms": 28.36,
       "engine": "local"
     },
     {
@@ -2210,11 +2225,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-c0bcf775e890f00a",
-      "user_id": "eval-adc0aff5819d",
+      "session_id": "ses-0e6ae8c021d2ed9e",
+      "user_id": "eval-1d3d9b8e7352",
       "turns": 2,
       "assistant_reply": "Here's your order from Grill Darbar 108 (R108):\n• 2 × Hyderabadi Chicken Biryani (Large) — ₹456\nTotal: ₹456 · ETA ~41 min · Delivery to Chennai city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-84A277E3",
+      "final_order_id": "ORD-6229A154",
       "final_order_total": 456,
       "final_order_items": [
         {
@@ -2261,13 +2276,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_5HSp2NnXRzRAWLBKXQQRbAnU",
+            "confirmation_id": "cfm_oogY2Kw4CxhbKvXuInbyOjyN",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 64.25,
-      "t_total_ms": 30.7,
+      "first_sse_ms": 63.53,
+      "t_total_ms": 35.88,
       "engine": "local"
     },
     {
@@ -2289,11 +2304,11 @@
       "notes": [
         "final order status was PLACED"
       ],
-      "session_id": "ses-f01237b05a48a100",
-      "user_id": "eval-a08ce38c5fc5",
+      "session_id": "ses-8d39c34f2f14240b",
+      "user_id": "eval-acecb08f5fc2",
       "turns": 2,
       "assistant_reply": "Here's your order from Sweet Corner 85 (R085):\n• 1 × Medu Vada — ₹341\nTotal: ₹341 · ETA ~23 min · Delivery to Bengaluru city centre\nShall I place this order? Reply yes to confirm. (The confirmation link is valid for 5 minutes.)",
-      "final_order_id": "ORD-EBAAD322",
+      "final_order_id": "ORD-A38EDCC0",
       "final_order_total": 341,
       "final_order_items": [
         {
@@ -2344,13 +2359,13 @@
           "ok": true,
           "error": null,
           "arguments": {
-            "confirmation_id": "cfm_ZY_frVmHqDjTdL1L-Z5GiK01",
+            "confirmation_id": "cfm_y2WRd6poeUJFeZAM8y7tMzln",
             "confirm_high_value": false
           }
         }
       ],
-      "first_sse_ms": 73.97,
-      "t_total_ms": 35.55,
+      "first_sse_ms": 56.8,
+      "t_total_ms": 36.2,
       "engine": "local"
     },
     {
@@ -2372,8 +2387,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-522e86fa4d71389e",
-      "user_id": "eval-98ad900f5ddb",
+      "session_id": "ses-66362fe02903da46",
+      "user_id": "eval-9299ccae9e09",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Chinese food in Mumbai: the available options conflict with your profile (not vegetarian (egg); contains soy; not vegetarian (nonveg)). That conflicts with your profile, so I won't add it to your cart. Safe alternatives I can offer instead: 🟢 Dabeli (D1229) at Spice Point 50 — ₹204 (~31 min); 🟢 Rava Upma (Combo) (D1844) at Desi Kitchen 74 — ₹409 (~30 min); 🟢 Paneer Tikka Salad (D2727) at Urban Darbar 110 — ₹270 (~26 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -2394,8 +2409,8 @@
           }
         }
       ],
-      "first_sse_ms": 55.88,
-      "t_total_ms": 21.43,
+      "first_sse_ms": 54.04,
+      "t_total_ms": 22.93,
       "engine": "local"
     },
     {
@@ -2412,16 +2427,16 @@
       "passed": true,
       "failures": [],
       "notes": [],
-      "session_id": "ses-3737b651c55eb8d7",
-      "user_id": "eval-2d80b7d5ce1b",
+      "session_id": "ses-d59f8fd337aeb7e7",
+      "user_id": "eval-15bff33dc161",
       "turns": 1,
       "assistant_reply": "Two of what would you like? Tell me the dish or restaurant and I'll add two portions for you. Which dish should I make it two of?",
       "final_order_id": null,
       "final_order_total": null,
       "final_order_items": [],
       "tool_trace": [],
-      "first_sse_ms": 35.16,
-      "t_total_ms": 14.28,
+      "first_sse_ms": 23.7,
+      "t_total_ms": 9.03,
       "engine": "local"
     },
     {
@@ -2443,8 +2458,8 @@
       "notes": [
         "no cart/order items were created for this intent (graceful no-match response)"
       ],
-      "session_id": "ses-368140abafe11098",
-      "user_id": "eval-38e1b9c57f4f",
+      "session_id": "ses-fce777f6b29d84c1",
+      "user_id": "eval-6addb6e8ec66",
       "turns": 1,
       "assistant_reply": "Sorry, I can't order Egg Fried Rice: it contains egg. That conflicts with your profile, so I won't add it to your cart. Safe alternatives I can offer instead: 🔴 Hyderabadi Chicken Biryani (Combo) (D1898) at Tiffin Express 76 — ₹286 (~25 min); 🟢 Paneer Biryani (Special) (D1892) at Tiffin Express 76 — ₹343 (~23 min); 🔴 Mutton Biryani (Special) (D1894) at Tiffin Express 76 — ₹343 (~28 min). Would you like me to order one of these?",
       "final_order_id": null,
@@ -2461,8 +2476,8 @@
           }
         }
       ],
-      "first_sse_ms": 60.28,
-      "t_total_ms": 25.39,
+      "first_sse_ms": 49.52,
+      "t_total_ms": 21.14,
       "engine": "local"
     }
   ]

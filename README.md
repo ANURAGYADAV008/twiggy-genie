@@ -413,6 +413,7 @@ $env:PYTHONIOENCODING = "utf-8"
 | --- | --- |
 | `pytest tests -q` | **51 passed** |
 | `evals/run_evals.py` (`engine: local`) | **40 / 40 passed (100%)** |
+| Eval run agent latency (`run_latency`) | Reported separately from historical DB `LatencyLog` rows (which include earlier live `openai` turns with ~2.5s/step LLM calls that drove the mixed-history p95 of ~7.9s). |
 
 **OpenAI-engine benchmark (to be populated after live run with `OPENAI_API_KEY` set):**
 - Success rate: *TBD*

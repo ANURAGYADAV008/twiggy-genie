@@ -583,6 +583,30 @@ def main() -> int:
 
     passed = sum(1 for r in results if r["passed"])
     failed = len(results) - passed
+
+    def _pct(vals: list[float], p: float) -> float:
+        if not vals:
+            return 0.0
+        s = sorted(vals)
+        idx = min(len(s) - 1, int(p * len(s)))
+        return round(s[idx], 2)
+
+    run_first = [float(r["first_sse_ms"]) for r in results if r.get("first_sse_ms") is not None]
+    run_total = [float(r["t_total_ms"]) for r in results if r.get("t_total_ms") is not None]
+    run_latency = {
+        "count": len(results),
+        "engines": sorted({r.get("engine") or "unknown" for r in results}),
+        "first_sse_ms": {
+            "avg": round(sum(run_first) / len(run_first), 2) if run_first else 0.0,
+            "p95": _pct(run_first, 0.95),
+        },
+        "t_total_ms": {
+            "avg": round(sum(run_total) / len(run_total), 2) if run_total else 0.0,
+            "p95": _pct(run_total, 0.95),
+            "max": round(max(run_total), 2) if run_total else 0.0,
+        },
+    }
+
     report = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "base_url": base_url,
@@ -592,6 +616,7 @@ def main() -> int:
         "passed": passed,
         "failed": failed,
         "pass_rate": round(passed / len(results), 4) if results else 0.0,
+        "run_latency": run_latency,
         "latency": latency_summary,
         "results": results,
     }
@@ -599,9 +624,21 @@ def main() -> int:
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     print(f"\n{passed}/{len(results)} passed ({report['pass_rate'] * 100:.0f}%) in {report['duration_seconds']}s → {report_path}")
+    print(
+        "eval run latency (this run, engines={0}): first SSE avg {1}ms p95 {2}ms | agent total avg {3}ms p95 {4}ms max {5}ms".format(
+            ",".join(run_latency["engines"]),
+            run_latency["first_sse_ms"]["avg"],
+            run_latency["first_sse_ms"]["p95"],
+            run_latency["t_total_ms"]["avg"],
+            run_latency["t_total_ms"]["p95"],
+            run_latency["t_total_ms"]["max"],
+        )
+    )
     if latency_summary and "first_sse_ms" in latency_summary:
         print(
-            "latency: first SSE avg {0}ms p95 {1}ms | total avg {2}ms p95 {3}ms".format(
+            "db latency history (all engines={0}, count={1}): first SSE avg {2}ms p95 {3}ms | total avg {4}ms p95 {5}ms".format(
+                ",".join(latency_summary.get("engines") or []),
+                latency_summary.get("count"),
                 latency_summary.get("first_sse_ms", {}).get("avg"),
                 latency_summary.get("first_sse_ms", {}).get("p95"),
                 latency_summary.get("total_ms", {}).get("avg"),
