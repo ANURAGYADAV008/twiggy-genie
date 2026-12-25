@@ -435,7 +435,7 @@ def test_high_value_guardrail_requires_confirmation_at_add_preview_and_place(cor
     # 6. place_order with confirm_high_value=True succeeds exactly once
     placed = core.place_order(user.id, conf_id, confirm_high_value=True)
     assert placed["ok"] and placed["order"]["total"] == expected_total
-    assert placed["order"]["status"] == "placed"
+    assert placed["order"]["status"] == "PLACED"
     reused = core.place_order(user.id, conf_id, confirm_high_value=True)
     assert reused["ok"] is False and reused["error"] == "CONFIRMATION_USED"
 
@@ -532,11 +532,11 @@ def test_order_simulator_status_progression(core, seed):
     assert placed["order"]["step_seconds"] == STEP
 
     expectations = [
-        (0.05 * STEP, "placed"),
-        ((ORDER_STEP_THRESHOLDS["confirmed"] + 0.5) * STEP, "confirmed"),
-        ((ORDER_STEP_THRESHOLDS["preparing"] + 0.5) * STEP, "preparing"),
-        ((ORDER_STEP_THRESHOLDS["out_for_delivery"] + 0.5) * STEP, "out_for_delivery"),
-        ((ORDER_STEP_THRESHOLDS["delivered"] + 0.5) * STEP, "delivered"),
+        (0.05 * STEP, "PLACED"),
+        ((ORDER_STEP_THRESHOLDS["ACCEPTED"] + 0.5) * STEP, "ACCEPTED"),
+        ((ORDER_STEP_THRESHOLDS["PREPARING"] + 0.5) * STEP, "PREPARING"),
+        ((ORDER_STEP_THRESHOLDS["OUT_FOR_DELIVERY"] + 0.5) * STEP, "OUT_FOR_DELIVERY"),
+        ((ORDER_STEP_THRESHOLDS["DELIVERED"] + 0.5) * STEP, "DELIVERED"),
     ]
     seen: list[str] = []
     for age, expected_status in expectations:
@@ -546,28 +546,28 @@ def test_order_simulator_status_progression(core, seed):
         assert tracked["status"] == expected_status, (age, expected_status, tracked["status"])
         assert tracked["order"]["status"] == expected_status
         seen.append(tracked["status"])
-        if expected_status == "delivered":
+        if expected_status == "DELIVERED":
             assert tracked["cancellable"] is False
             assert tracked["next_status"] is None
         else:
             # cancellable until the order goes out for delivery
-            assert tracked["cancellable"] is (expected_status in ("placed", "confirmed", "preparing"))
+            assert tracked["cancellable"] is (expected_status in ("PLACED", "ACCEPTED", "PREPARING"))
             assert tracked["next_status"] == ORDER_FLOW[ORDER_FLOW.index(expected_status) + 1]
     assert seen == list(ORDER_FLOW)
-    # delivered orders are persisted as delivered
-    assert core.track_order(user.id, oid)["status"] == "delivered"
+    # delivered orders are persisted as DELIVERED
+    assert core.track_order(user.id, oid)["status"] == "DELIVERED"
     listed = core.list_orders(user.id)
-    assert listed["orders"][0]["order_id"] == oid and listed["orders"][0]["status"] == "delivered"
+    assert listed["orders"][0]["order_id"] == oid and listed["orders"][0]["status"] == "DELIVERED"
 
 
 def test_order_simulator_timer_advances_without_manual_pokes(core, seed):
     user = make_user()
     dish = seed.menu("R001")[0]
     oid = place_simple_order(core, user.id, dish["id"], 1)["order_id"]
-    assert core.track_order(user.id, oid)["status"] == "placed"
+    assert core.track_order(user.id, oid)["status"] == "PLACED"
     time.sleep(STEP * 1.35)
     status = core.track_order(user.id, oid)["status"]
-    assert status in ("confirmed", "preparing"), status
+    assert status in ("ACCEPTED", "PREPARING"), status
     assert ORDER_FLOW.index(status) >= 1
 
 
@@ -575,26 +575,26 @@ def test_cancel_order_rules(core, seed):
     user = make_user()
     dish = seed.menu("R001")[0]
 
-    # cancelling while placed works and is final
+    # cancelling while PLACED works and is final
     o1 = place_simple_order(core, user.id, dish["id"], 1)["order_id"]
     cancelled = core.cancel_order(user.id, o1, "changed my mind")
-    assert cancelled["ok"] and cancelled["status"] == "cancelled"
+    assert cancelled["ok"] and cancelled["status"] == "CANCELLED"
     assert cancelled["order"]["cancel_reason"] == "changed my mind"
     age_order(o1, STEP * 10)
     still = core.track_order(user.id, o1)
-    assert still["status"] == "cancelled" and still["cancellable"] is False
+    assert still["status"] == "CANCELLED" and still["cancellable"] is False
     again = core.cancel_order(user.id, o1)
     assert again["ok"] is False and again["error"] == "ALREADY_CANCELLED"
 
-    # out_for_delivery and delivered can no longer be cancelled
+    # OUT_FOR_DELIVERY and DELIVERED can no longer be cancelled
     o2 = place_simple_order(core, user.id, dish["id"], 1)["order_id"]
-    age_order(o2, (ORDER_STEP_THRESHOLDS["out_for_delivery"] + 0.5) * STEP)
-    assert core.track_order(user.id, o2)["status"] == "out_for_delivery"
+    age_order(o2, (ORDER_STEP_THRESHOLDS["OUT_FOR_DELIVERY"] + 0.5) * STEP)
+    assert core.track_order(user.id, o2)["status"] == "OUT_FOR_DELIVERY"
     r2 = core.cancel_order(user.id, o2)
     assert r2["ok"] is False and r2["error"] == "CANNOT_CANCEL"
 
     o3 = place_simple_order(core, user.id, dish["id"], 1)["order_id"]
-    age_order(o3, (ORDER_STEP_THRESHOLDS["delivered"] + 0.5) * STEP)
+    age_order(o3, (ORDER_STEP_THRESHOLDS["DELIVERED"] + 0.5) * STEP)
     r3 = core.cancel_order(user.id, o3)
     assert r3["ok"] is False and r3["error"] == "CANNOT_CANCEL"
 
@@ -755,7 +755,7 @@ def test_chat_sse_confirm_order_track_and_latency(client, seed):
         by2.setdefault(n, []).append(d)
     assert "order" in by2, "confirmation should place the order"
     order = by2["order"][0]
-    assert order["status"] == "placed" and order["total"] == cart["total"]
+    assert order["status"] == "PLACED" and order["total"] == cart["total"]
     order_id = order["order_id"]
     # cart is cleared after ordering
     assert client.get("/api/cart", headers={"Authorization": f"Bearer {token}"}).json()["item_count"] == 0
@@ -829,7 +829,7 @@ def test_chat_high_value_flow_asks_again_above_2000(client):
     assert "order" in by3
     order = by3["order"][0]
     assert order["total"] > 2000 and order["item_count"] == 10
-    assert order["status"] == "placed"
+    assert order["status"] == "PLACED"
 
 
 def test_chat_clarifies_and_refuses_safely(client, seed):
@@ -978,7 +978,7 @@ def test_mcp_lists_and_calls_all_eight_tools(client, seed):
     assert placed["isError"] is False
     order = placed["structuredContent"]["order"]
     oid = placed["structuredContent"]["order_id"]
-    assert order["status"] == "placed" and order["total"] == dish["price"]
+    assert order["status"] == "PLACED" and order["total"] == dish["price"]
 
     # reuse of the confirmation id is rejected
     reuse = call("place_order", {"confirmation_id": conf_id})
@@ -990,7 +990,7 @@ def test_mcp_lists_and_calls_all_eight_tools(client, seed):
     assert tracked["structuredContent"]["status"] in ORDER_FLOW
 
     cancelled = call("cancel_order", {"order_id": oid, "reason": "pytest cancel"})
-    assert cancelled["isError"] is False and cancelled["structuredContent"]["status"] == "cancelled"
+    assert cancelled["isError"] is False and cancelled["structuredContent"]["status"] == "CANCELLED"
 
     # invalid arguments are reported as tool errors, not crashes
     invalid = call("get_menu", {})
@@ -1199,7 +1199,8 @@ def test_openai_engine_failure_before_output_reports_error(monkeypatch, seed):
 
     events, text = asyncio.run(agent_mod.collect_agent_events(user, "something nice", {}))
     names = [n for n, _ in events]
-    assert "error" in names and "status" not in names
+    assert "error" in names
+    assert not any(d.get("engine") == "local-fallback" for n, d in events if n == "status")
     error_msg = next(d for n, d in events if n == "error")["message"]
     assert "RuntimeError: invalid api key" in error_msg
     done = next(d for n, d in events if n == "done")
@@ -1215,7 +1216,8 @@ def test_openai_engine_failure_after_output_reports_error(monkeypatch, seed):
 
     events, text = asyncio.run(agent_mod.collect_agent_events(user, "find something spicy", {}))
     names = [n for n, _ in events]
-    assert "error" in names and "status" not in names
+    assert "error" in names
+    assert not any(d.get("engine") == "local-fallback" for n, d in events if n == "status")
     error_msg = next(d for n, d in events if n == "error")["message"]
     assert "RuntimeError: connection reset" in error_msg
     done = next(d for n, d in events if n == "done")
@@ -1470,3 +1472,141 @@ def test_patch_me_city_change_resets_or_keeps_address_label(client, seed):
     res2 = client.patch("/api/auth/me", headers=headers, json={"city": "Delhi", "address_label": "Connaught Place Office"})
     assert res2.status_code == 200
     assert res2.json()["address_label"] == "Connaught Place Office"
+
+
+
+def test_deterministic_view_cart_returns_exact_items_and_empty(monkeypatch, seed):
+    from app.tools import get_core
+
+    agent_mod, fake = _patch_openai(monkeypatch, [])
+    user = make_user(city="Hyderabad", diet="veg")
+    core = get_core()
+
+    # Empty cart
+    events_empty, text_empty = asyncio.run(agent_mod.collect_agent_events(user, "view cart", {}))
+    assert len(fake.completions.requests) == 0
+    assert "empty" in text_empty.lower()
+    assert any(n == "tool_call" and d["name"] == "view_cart" for n, d in events_empty)
+
+    # Cart with item
+    rest = next(r for r in seed.restaurants if r["city"] == "Hyderabad" and r.get("is_open", True))
+    dish = next(d for d in seed.dishes_by_restaurant[rest["id"]] if d["veg_type"] == "veg" and d["price"] <= 500)
+    core.add_to_cart(user.id, dish["id"], quantity=2)
+
+    _, text_full = asyncio.run(agent_mod.collect_agent_events(user, "view cart", {}))
+    assert len(fake.completions.requests) == 0
+    assert dish["name"] in text_full
+    assert f"2 × {dish['name']}" in text_full
+    assert f"₹{dish['price'] * 2:,}" in text_full
+
+
+def test_deterministic_clear_cart_empties_all_three_items(monkeypatch, seed):
+    from app.tools import get_core
+
+    agent_mod, fake = _patch_openai(monkeypatch, [])
+    user = make_user(city="Bengaluru", diet="any")
+    core = get_core()
+    rest = next(r for r in seed.restaurants if r["city"] == "Bengaluru" and r.get("is_open", True))
+    dishes = [d for d in seed.dishes_by_restaurant[rest["id"]] if d["price"] <= 300][:3]
+    assert len(dishes) == 3
+    for d in dishes:
+        core.add_to_cart(user.id, d["id"], quantity=1)
+    assert core.view_cart(user.id)["item_count"] == 3
+
+    _, text = asyncio.run(agent_mod.collect_agent_events(user, "clear cart", {}))
+    assert len(fake.completions.requests) == 0
+    assert "Cart cleared" in text
+    assert core.view_cart(user.id)["item_count"] == 0
+
+
+def test_pending_replace_cart_yes_and_no(monkeypatch, seed):
+    from app.tools import get_core
+
+    user = make_user(city="Hyderabad", diet="veg")
+    core = get_core()
+    open_rests = [r for r in seed.restaurants if r["city"] == "Hyderabad" and r.get("is_open", True)]
+    r1, r2 = open_rests[0], open_rests[1]
+    d1 = next(d for d in seed.dishes_by_restaurant[r1["id"]] if d["veg_type"] == "veg" and d["price"] <= 500)
+    d2 = next(d for d in seed.dishes_by_restaurant[r2["id"]] if d["veg_type"] == "veg" and d["price"] <= 500)
+    core.add_to_cart(user.id, d1["id"], quantity=1)
+
+    # Mock OpenAI attempting add_to_cart on mismatched restaurant -> sets pending replace_cart
+    stream = _FakeStream(
+        [
+            _chunk(
+                tool_calls=[
+                    _tool_delta(0, id="call_add", name="add_to_cart", arguments=json.dumps({"dish_id": d2["id"], "quantity": 3}))
+                ],
+                finish_reason="tool_calls",
+            )
+        ]
+    )
+    stream_reply = _FakeStream([_chunk(content="Clear old cart and switch?", finish_reason="stop")])
+    agent_mod, fake = _patch_openai(monkeypatch, [stream, stream_reply])
+    state: dict = {}
+    asyncio.run(agent_mod.collect_agent_events(user, f"{d2['name']} add this in quantity of 3", state))
+    assert state.get("pending", {}).get("type") == "replace_cart"
+    assert state["pending"]["quantity"] == 3
+
+    # "no" keeps old cart
+    state_no = {"pending": dict(state["pending"])}
+    _, text_no = asyncio.run(agent_mod.collect_agent_events(user, "no", state_no))
+    assert state_no.get("pending") is None
+    assert core.view_cart(user.id)["items"][0]["dish_id"] == d1["id"]
+    assert "unchanged" in text_no.lower()
+
+    # "yes" clears and adds exact qty 3 without calling OpenAI
+    fake.completions.requests.clear()
+    _, text_yes = asyncio.run(agent_mod.collect_agent_events(user, "yes", state))
+    assert len(fake.completions.requests) == 0
+    assert state.get("pending") is None
+    cart = core.view_cart(user.id)
+    assert cart["item_count"] == 3
+    assert cart["items"][0]["dish_id"] == d2["id"]
+    assert cart["items"][0]["quantity"] == 3
+    assert cart["total"] == 3 * d2["price"]
+    assert f"₹{3 * d2['price']:,}" in text_yes
+
+
+def test_target_quantity_adjusts_delta_when_dish_already_in_cart(monkeypatch, seed):
+    from app.tools import get_core
+
+    user = make_user(city="Hyderabad", diet="veg")
+    core = get_core()
+    rest = next(r for r in seed.restaurants if r["city"] == "Hyderabad" and r.get("is_open", True))
+    dish = next(d for d in seed.dishes_by_restaurant[rest["id"]] if d["veg_type"] == "veg" and d["price"] <= 400)
+    core.add_to_cart(user.id, dish["id"], quantity=1)
+
+    stream = _FakeStream(
+        [
+            _chunk(
+                tool_calls=[
+                    _tool_delta(0, id="call_add", name="add_to_cart", arguments=json.dumps({"dish_id": dish["id"], "quantity": 3}))
+                ],
+                finish_reason="tool_calls",
+            )
+        ]
+    )
+    stream_reply = _FakeStream([_chunk(content=f"Updated to 3 x {dish['name']}.", finish_reason="stop")])
+    agent_mod, _ = _patch_openai(monkeypatch, [stream, stream_reply])
+    asyncio.run(agent_mod.collect_agent_events(user, f"add {dish['name']} quantity 3", {}))
+
+    cart = core.view_cart(user.id)
+    assert cart["items"][0]["quantity"] == 3
+
+
+def test_hyderabad_veg_dessert_under_150_returns_nearest_alternative_184(monkeypatch, seed):
+    from app.tools import get_core
+
+    core = get_core()
+    user = make_user(city="Hyderabad", diet="veg")
+    res = core.search_restaurants(user.id, city="Hyderabad", cuisine="Desserts", max_price=150)
+    assert res["ok"] is True and res["count"] == 0
+    assert res["nearest_alternative"]["price"] == 184
+
+    agent_mod, fake = _patch_openai(monkeypatch, [])
+    events, text = asyncio.run(agent_mod.collect_agent_events(user, "a dessert under 150", {}))
+    assert len(fake.completions.requests) == 0
+    assert "₹184" in text
+    assert res["nearest_alternative"]["dish_name"] in text
+    assert res["nearest_alternative"]["restaurant_name"] in text

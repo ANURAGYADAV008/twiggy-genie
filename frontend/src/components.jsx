@@ -772,19 +772,22 @@ export function MessageBubble({ message, onConfirm, onDecline }) {
       {(message.trace || []).length > 0 && <ToolTracePanel trace={message.trace} busy={message.streaming} />}
       {message.error && <div className="msg-error">{message.error}</div>}
       {message.status && <div className="msg-status">{message.status}</div>}
-      {!message.streaming && message.engine && (
-        <div className="msg-meta">
-          <span className="meta-pill">{ENGINE_LABELS[message.engine] || "Local planner"}</span>
-          {typeof message.steps === "number" && (
-            <span>
-              {message.steps} tool step{message.steps === 1 ? "" : "s"}
-            </span>
-          )}
-          {typeof message.t_first_token_ms === "number" && <span>first token {Math.round(message.t_first_token_ms)} ms</span>}
-          {typeof message.t_total_ms === "number" && <span>total {Math.round(message.t_total_ms)} ms</span>}
-          <time className="msg-time">{stamp}</time>
-        </div>
-      )}
+      {!message.streaming && message.engine && (() => {
+        const toolCount = (message.trace || []).length || message.steps || 0;
+        return (
+          <div className="msg-meta">
+            <span className="meta-pill">{ENGINE_LABELS[message.engine] || "Local planner"}</span>
+            {toolCount > 0 && (
+              <span>
+                {toolCount} tool step{toolCount === 1 ? "" : "s"}
+              </span>
+            )}
+            {typeof message.t_first_token_ms === "number" && <span>first token {Math.round(message.t_first_token_ms)} ms</span>}
+            {typeof message.t_total_ms === "number" && <span>total {Math.round(message.t_total_ms)} ms</span>}
+            <time className="msg-time">{stamp}</time>
+          </div>
+        );
+      })()}
       {!message.streaming && !message.engine && <time className="msg-time">{stamp}</time>}
       {!message.streaming && message.showConfirmActions && (
         <div className="bubble-actions">
@@ -1483,17 +1486,18 @@ export function ConfirmationCard({ confirmation, onConfirm, onDecline, busy }) {
 // Order tracking
 // ---------------------------------------------------------------------------
 const ORDER_STEPS = [
-  ["placed", "Order placed"],
-  ["confirmed", "Confirmed by kitchen"],
-  ["preparing", "Preparing"],
-  ["out_for_delivery", "On the way"],
-  ["delivered", "Delivered"],
+  ["PLACED", "Order placed"],
+  ["ACCEPTED", "Accepted by kitchen"],
+  ["PREPARING", "Preparing"],
+  ["OUT_FOR_DELIVERY", "On the way"],
+  ["DELIVERED", "Delivered"],
 ];
 
 export function OrderPanel({ order, busy, onRefresh, onCancel }) {
-  const cancelled = order?.status === "cancelled";
-  const currentIdx = order ? ORDER_STEPS.findIndex(([key]) => key === order.status) : -1;
-  const delivered = order?.status === "delivered";
+  const statusUpper = String(order?.status || "").toUpperCase();
+  const cancelled = statusUpper === "CANCELLED";
+  const currentIdx = order ? ORDER_STEPS.findIndex(([key]) => key === statusUpper) : -1;
+  const delivered = statusUpper === "DELIVERED";
   const active = order && !cancelled && !delivered;
 
   const stepState = (idx) => {

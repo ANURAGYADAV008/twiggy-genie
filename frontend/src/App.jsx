@@ -31,7 +31,7 @@ import {
 } from "./components.jsx";
 
 const EMPTY_CART = { items: [], total: 0, item_count: 0 };
-const ACTIVE_STATUSES = ["placed", "confirmed", "preparing", "out_for_delivery"];
+const ACTIVE_STATUSES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"];
 const AFFIRMATIVE_RE = /^\s*(yes|yeah|yep|yup|y|ok|okay|sure|confirm|confirmed|please do|go ahead|do it|proceed|checkout|place|place order|place it|order it|sounds good|looks good)\b/i;
 const TTS_KEY = "twiggy_genie_tts";
 

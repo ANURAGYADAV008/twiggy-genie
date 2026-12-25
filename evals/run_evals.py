@@ -274,11 +274,12 @@ def check_intent(
     notes: list[str] = []
 
     # 1. isolated eval user with this intent's profile
-    status, auth = http_json("POST", f"{base_url}/api/auth/eval-token", {"profile": profile})
-    if status != 200 or not isinstance(auth, dict) or "access_token" not in auth:
+    status, auth = http_json("POST", f"{base_url}/api/eval/token", profile)
+    if status != 200 or not isinstance(auth, dict) or "token" not in auth:
         return {"id": intent.get("id"), "text": text, "profile": profile, "expect": expect, "passed": False, "failures": [f"eval-token failed: {status} {auth}"], "notes": []}
-    token = auth["access_token"]
-    user_id = (auth.get("user") or {}).get("id")
+    token = auth["token"]
+    _, me_data = http_json("GET", f"{base_url}/api/auth/me", token=token)
+    user_id = (me_data or {}).get("id")
 
     # 2. primary turn over SSE
     events, timing = chat_sse(base_url, token, text)
@@ -567,7 +568,7 @@ def main() -> int:
             sys.stdout.flush()
 
         try:
-            st, metrics = http_json("GET", f"{base_url}/api/metrics/latency?limit=500", token=(http_json("POST", f"{base_url}/api/auth/eval-token", {"user_id": "eval-report-reader"})[1] or {}).get("access_token"))
+            st, metrics = http_json("GET", f"{base_url}/api/metrics/latency?limit=500", token=(http_json("POST", f"{base_url}/api/eval/token", {})[1] or {}).get("token"))
             if st == 200 and isinstance(metrics, dict):
                 latency_summary = metrics.get("summary")
         except Exception as exc:  # noqa: BLE001

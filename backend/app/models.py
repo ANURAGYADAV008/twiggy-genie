@@ -116,7 +116,7 @@ class Order(Base):
     user_id: Mapped[str] = mapped_column(String(64), index=True)
     restaurant_id: Mapped[str] = mapped_column(String(16))
     restaurant_name: Mapped[str] = mapped_column(String(160), default="")
-    status: Mapped[str] = mapped_column(String(32), default="placed")
+    status: Mapped[str] = mapped_column(String(32), default="PLACED")
     subtotal: Mapped[int] = mapped_column(Integer, default=0)
     total: Mapped[int] = mapped_column(Integer, default=0)
     eta_minutes: Mapped[int] = mapped_column(Integer, default=30)

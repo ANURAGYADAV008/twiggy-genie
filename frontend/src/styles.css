@@ -1870,12 +1870,14 @@ pre {
   white-space: nowrap;
 }
 
+.order-status.status-DELIVERED,
 .order-status.status-delivered {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
 }
 
+.order-status.status-CANCELLED,
 .order-status.status-cancelled {
   background: var(--danger-soft);
   border-color: var(--danger-border);

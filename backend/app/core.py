@@ -35,9 +35,9 @@ from .store import (
     get_user,
 )
 
-ORDER_FLOW = ["placed", "confirmed", "preparing", "out_for_delivery", "delivered"]
+ORDER_FLOW = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
 # Cumulative step thresholds for each status (in units of ORDER_STEP_SECONDS).
-ORDER_STEP_THRESHOLDS = {"placed": 0, "confirmed": 1, "preparing": 2, "out_for_delivery": 4, "delivered": 6}
+ORDER_STEP_THRESHOLDS = {"PLACED": 0, "ACCEPTED": 1, "PREPARING": 2, "OUT_FOR_DELIVERY": 4, "DELIVERED": 6}
 DESSERT_FAMILIES = {"Gulab Jamun", "Rasmalai", "Fruit Custard", "Chocolate Brownie", "Peanut Chikki"}
 
 
@@ -249,15 +249,57 @@ class CommerceCore:
             profile_diet=user.diet,
             profile_allergens=user.allergens,
         )
-        return {
+        nearest_alternative: dict[str, Any] | None = None
+        if not results:
+            eff_diet, eff_allergens = flt._effective_constraints(
+                diet=diet,
+                allergens=allergens,
+                profile_diet=user.diet,
+                profile_allergens=user.allergens,
+            )
+            best_alt: tuple[int, int, float, dict[str, Any], dict[str, Any]] | None = None
+            for rest in self.seed.restaurants:
+                if (rest.get("city") or "").lower() != search_city.lower():
+                    continue
+                if open_only and not rest.get("is_open", True):
+                    continue
+                for dish in self.seed.dishes_by_restaurant.get(rest["id"], []):
+                    if not flt.dish_safe(dish, eff_diet, eff_allergens):
+                        continue
+                    eta = flt.dish_eta(dish, rest, lat, lng)
+                    cand = (int(dish["price"]), eta, -float(dish.get("rating") or 0), dish, rest)
+                    if best_alt is None or cand[:3] < best_alt[:3]:
+                        best_alt = cand
+            if best_alt is not None:
+                price, eta, _, dish, rest = best_alt
+                nearest_alternative = {
+                    "dish_id": dish["id"],
+                    "dish_name": dish["name"],
+                    "price": price,
+                    "veg_type": dish.get("veg_type"),
+                    "restaurant_id": rest["id"],
+                    "restaurant_name": rest["name"],
+                    "eta_minutes": eta,
+                }
+
+        out: dict[str, Any] = {
             "ok": True,
             "city": search_city,
             "count": len(results),
             "restaurants": results,
             "message": f"Found {len(results)} restaurant(s) in {search_city}."
             if results
-            else f"No open restaurants matched in {search_city}.",
+            else (
+                f"No open restaurants matched in {search_city}. "
+                f"Cheapest safe dish available: ₹{nearest_alternative['price']} "
+                f"({nearest_alternative['dish_name']} at {nearest_alternative['restaurant_name']})."
+                if nearest_alternative
+                else f"No open restaurants matched in {search_city}."
+            ),
         }
+        if nearest_alternative is not None:
+            out["nearest_alternative"] = nearest_alternative
+        return out
 
     def get_menu(
         self,
@@ -775,7 +817,7 @@ class CommerceCore:
         return {
             "ok": True,
             "order_id": order_id,
-            "status": order_data["status"] if order_data else "placed",
+            "status": order_data["status"] if order_data else "PLACED",
             "order": order_data,
             "confirmation_status": "consumed",
             "message": f"Order {order_id} placed at {rest['name']}. Estimated delivery in {eta_minutes} minutes.",
@@ -787,10 +829,10 @@ class CommerceCore:
     def _derive_status(self, order: Order, now: datetime) -> tuple[str, str | None, float | None, float]:
         created = _parse_iso(order.created_at)
         elapsed = max(0.0, (now - created).total_seconds())
-        if order.status == "cancelled" or order.cancelled_at:
-            return "cancelled", None, None, elapsed
+        if str(order.status or "").upper() == "CANCELLED" or order.cancelled_at:
+            return "CANCELLED", None, None, elapsed
         step = max(ORDER_STEP_SECONDS, 0.01)
-        derived = "placed"
+        derived = "PLACED"
         for status in ORDER_FLOW:
             if elapsed >= ORDER_STEP_THRESHOLDS[status] * step:
                 derived = status
@@ -815,15 +857,15 @@ class CommerceCore:
                 {
                     "status": status,
                     "at_seconds": round(threshold, 2),
-                    "reached": derived != "cancelled" and elapsed >= threshold,
+                    "reached": derived != "CANCELLED" and elapsed >= threshold,
                     "at": (datetime.fromisoformat(order.created_at) + timedelta(seconds=threshold)).isoformat()
                     if order.created_at
                     else None,
                 }
             )
         if order.cancelled_at:
-            timeline.append({"status": "cancelled", "at_seconds": round(elapsed, 2), "reached": True, "at": order.cancelled_at})
-        cancellable = derived in ("placed", "confirmed", "preparing")
+            timeline.append({"status": "CANCELLED", "at_seconds": round(elapsed, 2), "reached": True, "at": order.cancelled_at})
+        cancellable = derived in ("PLACED", "ACCEPTED", "PREPARING")
         return {
             "order_id": order.id,
             "id": order.id,
@@ -875,7 +917,7 @@ class CommerceCore:
             items = list(db.scalars(select(OrderItem).where(OrderItem.order_id == order.id).order_by(OrderItem.id)))
             now = utcnow()
             derived, _, _, _ = self._derive_status(order, now)
-            if derived != order.status and order.status != "cancelled":
+            if derived != order.status and str(order.status or "").upper() != "CANCELLED":
                 order.status = derived
                 order.updated_at = now.isoformat()
             return self._serialize_order(order, items, now)
@@ -887,7 +929,7 @@ class CommerceCore:
         order = self._load_order_public(user_id, order_id)
         if not order:
             return _error("ORDER_NOT_FOUND", f"Order {order_id!r} was not found for this user.")
-        eta_remaining = max(0, int(order["eta_minutes"])) if order["status"] == "delivered" else None
+        eta_remaining = max(0, int(order["eta_minutes"])) if order["status"] == "DELIVERED" else None
         return {
             "ok": True,
             "order": order,
@@ -913,16 +955,16 @@ class CommerceCore:
                 return _error("ORDER_NOT_FOUND", f"Order {order_id!r} was not found for this user.")
             now = utcnow()
             derived, _, _, _ = self._derive_status(order, now)
-            if derived == "cancelled" or order.status == "cancelled":
+            if derived == "CANCELLED" or str(order.status or "").upper() == "CANCELLED":
                 return _error("ALREADY_CANCELLED", f"Order {oid} is already cancelled.", order_id=oid)
-            if derived in ("out_for_delivery", "delivered"):
+            if derived in ("OUT_FOR_DELIVERY", "DELIVERED"):
                 return _error(
                     "CANNOT_CANCEL",
                     f"Order {oid} is already {derived.replace('_', ' ')} and can no longer be cancelled.",
                     order_id=oid,
                     status=derived,
                 )
-            order.status = "cancelled"
+            order.status = "CANCELLED"
             order.cancelled_at = now.isoformat()
             order.updated_at = now.isoformat()
             order.cancel_reason = (reason or "Cancelled by user")[:255]
@@ -933,7 +975,7 @@ class CommerceCore:
             "ok": True,
             "order": data,
             "order_id": data["order_id"],
-            "status": "cancelled",
+            "status": "CANCELLED",
             "cancellable": False,
             "message": f"Order {oid} cancelled." + (f" Reason: {data['cancel_reason']}." if data.get("cancel_reason") else ""),
         }

@@ -33,9 +33,10 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "allergens, max_price, veg_only, jain_only, safe_only."
     ),
     "add_to_cart": (
-        "Add a dish to the user's cart (single-restaurant cart). Guardrails reject closed restaurants, dishes that "
-        "conflict with the user's diet/allergens, cross-restaurant carts, and cart totals above ₹2,000 unless "
-        "confirmed_high_value=true is passed after explicit user confirmation. quantity=0 removes a dish."
+        "Add a dish to the user's cart (single-restaurant cart). quantity is an increment added to any existing "
+        "quantity of this dish; quantity=0 removes the dish entirely. Guardrails reject closed restaurants, dishes "
+        "that conflict with the user's diet/allergens, cross-restaurant carts, and cart totals above ₹2,000 unless "
+        "confirmed_high_value=true is passed after explicit user confirmation."
     ),
     "view_cart": "View the current user's cart with items, quantities, unit prices and totals.",
     "preview_order": (
@@ -48,7 +49,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "already used, or the cart changed. Totals above ₹2,000 additionally require confirm_high_value=true after "
         "asking the user again."
     ),
-    "track_order": "Track an order placed by the current user. Status advances on a timer: placed → confirmed → preparing → out_for_delivery → delivered.",
+    "track_order": "Track an order placed by the current user. Status advances on a timer: PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED.",
     "cancel_order": "Cancel an order before it goes out for delivery. Delivered, out-for-delivery or already cancelled orders cannot be cancelled.",
 }
 
