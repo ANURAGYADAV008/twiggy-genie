@@ -35,10 +35,10 @@ const AFFIRMATIVE_RE =
 const TTS_KEY = "twiggy_genie_tts";
 
 const SUGGESTIONS = [
-  { title: "Spicy, under ₹300", sub: "and arriving within 30 minutes", prompt: "order something spicy under 300 that arrives in 30 minutes" },
-  { title: "Light Jain lunch", sub: "gentle, satvik-friendly and quick", prompt: "get me a light jain lunch" },
-  { title: "Veg dinner, no dairy", sub: "vegetarian and under ₹350", prompt: "a vegetarian dinner without dairy under 350" },
-  { title: "Dessert under ₹150", sub: "something sweet to finish", prompt: "a dessert under 150" },
+  { title: "Spicy, under ₹300", sub: "and arriving within 30 minutes", prompt: "Show me spicy food under 300 arriving in 30 minutes" },
+  { title: "Light Jain lunch", sub: "gentle, satvik-friendly and quick", prompt: "Show me a light Jain lunch" },
+  { title: "Veg dinner, no dairy", sub: "vegetarian and under ₹350", prompt: "Show me a vegetarian dinner without dairy under 350" },
+  { title: "Dessert under ₹150", sub: "something sweet to finish", prompt: "Show me desserts under 150" },
 ];
 
 let idCounter = 0;

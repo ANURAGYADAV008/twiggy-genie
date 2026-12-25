@@ -596,6 +596,11 @@ class LocalPlanner:
                 yield ev
             return
 
+        if self._is_browse_intent(low) and not info.get("restaurant_query"):
+            async for ev in self._handle_browse_request(low, info):
+                yield ev
+            return
+
         if info.get("restaurant_query"):
             async for ev in self._handle_restaurant_query(info):
                 yield ev
@@ -607,6 +612,98 @@ class LocalPlanner:
             return
 
         async for ev in self._handle_food_request(info):
+            yield ev
+
+    @staticmethod
+    def _is_browse_intent(low: str) -> bool:
+        """True for read-only discovery requests (show/recommend/suggest/find/browse/list).
+
+        Browse turns must NEVER mutate the cart or auto-preview an order.
+        """
+        s = low.strip(" .!?")
+        if re.search(r"\b(?:order|add|put|buy|place|checkout|cart|get\s+me)\b", s):
+            return False
+        return bool(
+            re.match(
+                r"^(?:can\s+(?:you|u)\s+|please\s+)?(?:show(?:\s+me)?|recommend|suggest|find(?:\s+me)?|browse|list|explore|look\s+for|search(?:\s+for)?)\b",
+                s,
+            )
+        )
+
+    async def _handle_browse_request(self, low: str, info: dict[str, Any]) -> AsyncIterator[Event]:
+        """Search and display cards only — zero cart mutations, zero auto-preview."""
+        args: dict[str, Any] = {"city": self.city, "limit": 5}
+        if info.get("_query"):
+            args["query"] = info["_query"]
+        if info.get("cuisine"):
+            args["cuisine"] = info["cuisine"]
+        elif info.get("dessert"):
+            args["cuisine"] = "Desserts"
+        if info.get("exclude_desserts") and not info.get("dessert"):
+            args["exclude_desserts"] = True
+        diet, allergens = self._combined(info.get("diet"), info.get("allergens") or [])
+        if diet != "any":
+            args["diet"] = diet
+        if allergens:
+            args["allergens"] = allergens
+        budget = info.get("budget") if info.get("budget") is not None else self.user.get("budget")
+        if budget is not None:
+            args["max_price"] = int(budget)
+        if info.get("eta") is not None:
+            args["max_eta_minutes"] = int(info["eta"])
+        if info.get("min_spice") is not None:
+            args["min_spice_level"] = int(info["min_spice"])
+        if info.get("family"):
+            args["query"] = info["family"]
+        elif not any(
+            [
+                args.get("cuisine"),
+                args.get("diet"),
+                args.get("allergens"),
+                args.get("max_price") is not None,
+                args.get("max_eta_minutes") is not None,
+                args.get("min_spice_level") is not None,
+                args.get("exclude_desserts"),
+            ]
+        ):
+            q = self._browse_query_from_text(low, info)
+            if q:
+                args["query"] = q
+        result, events = self._call("search_restaurants", args)
+        _record_last_results(self.state, "search_restaurants", result)
+        self._last_search_result = result
+        for ev in events:
+            yield ev
+        restaurants = result.get("restaurants") or [] if result.get("ok") else []
+        if restaurants:
+            text = result.get("summary") or flt.summarize_search_results(
+                restaurants,
+                city=self.city,
+                applied_constraints=result.get("applied_constraints"),
+                relaxation_note=result.get("relaxation_note"),
+            )
+            text = f"{text} Tap Add on any dish below."
+        elif result.get("relaxed_constraint"):
+            alt = result.get("nearest_alternative")
+            text = (
+                f"No exact matches in {self.city} — relaxing {result['relaxed_constraint']} finds safe options."
+                + (
+                    f" Closest safe match: {alt['dish_name']} at {alt['restaurant_name']} for ₹{alt['price']}."
+                    if alt
+                    else ""
+                )
+            )
+        else:
+            alt = result.get("nearest_alternative")
+            text = (
+                f"I couldn't find open places in {self.city} that fit those filters."
+                + (
+                    f" Cheapest safe match: {alt['dish_name']} at {alt['restaurant_name']} for ₹{alt['price']}."
+                    if alt
+                    else " Try relaxing your budget or updating your profile."
+                )
+            )
+        for ev in self._say(text):
             yield ev
 
     # ---------------- grounded alternatives ----------------
@@ -624,6 +721,8 @@ class LocalPlanner:
 
     async def _handle_alternatives(self, info: dict[str, Any]) -> AsyncIterator[Event]:
         args: dict[str, Any] = {"city": self.city, "limit": 5}
+        if info.get("_query"):
+            args["query"] = info["_query"]
         if info.get("cuisine"):
             args["cuisine"] = info["cuisine"]
         diet, allergens = self._combined(info.get("diet"), info.get("allergens") or [])
@@ -711,6 +810,8 @@ class LocalPlanner:
 
     async def _handle_restaurant_browse(self, info: dict[str, Any], query: str | None) -> AsyncIterator[Event]:
         args: dict[str, Any] = {"city": self.city, "limit": 5}
+        if info.get("_query"):
+            args["query"] = info["_query"]
         if info.get("cuisine"):
             args["cuisine"] = info["cuisine"]
         if query:
@@ -970,6 +1071,33 @@ class LocalPlanner:
         async for ev in self._add_and_preview(top, 1, info):
             yield ev
 
+    def _pick_top_card_dish(self, fallback_dish: dict[str, Any]) -> dict[str, Any]:
+        """Return the exact dish_id rendered on the top search card so price & ETA always match 1:1."""
+        res = self._last_search_result or {}
+        if res.get("ok"):
+            for rest in res.get("restaurants") or []:
+                for td in rest.get("top_dishes") or []:
+                    if td.get("can_add") is False:
+                        continue
+                    did = td.get("dish_id") or td.get("id")
+                    if not did:
+                        continue
+                    return {
+                        "id": did,
+                        "dish_id": did,
+                        "name": td["name"],
+                        "restaurant_id": rest["id"],
+                        "restaurant_name": rest["name"],
+                        "price": int(td["price"]),
+                        "prep_minutes": int(td["prep_minutes"]),
+                        "eta_minutes": int(td["eta_minutes"]),
+                        "veg_type": td.get("veg_type"),
+                        "jain_friendly": bool(td.get("jain_friendly")),
+                        "allergens": list(td.get("allergens") or []),
+                        "safe_for_user": True,
+                    }
+        return fallback_dish
+
     async def _add_and_preview(
         self,
         dish_pub: dict[str, Any],
@@ -989,6 +1117,14 @@ class LocalPlanner:
         )
         for ev in events:
             yield ev
+        # Guard: assert added cart line matches the exact card dish_id, restaurant, and unit price.
+        if result.get("ok") and dish_pub.get("price") is not None:
+            added = result.get("added") or {}
+            if added and int(added.get("unit_price", -1)) != int(dish_pub["price"]):
+                self.core.add_to_cart(self.user["id"], dish_pub["id"], quantity=0)
+                for ev in self._say("Price verification failed for that item, so I rolled it back. Please pick from the menu again."):
+                    yield ev
+                return
         if not result.get("ok"):
             error = result.get("error")
             if error == "HIGH_VALUE_CONFIRMATION_REQUIRED":
@@ -1075,11 +1211,12 @@ class LocalPlanner:
             )
             if cands:
                 ranked = flt.rank_dishes(cands, max_price=max_price, budget=self.user.get("budget"))
-                await self._trace_search(info, max_price, max_eta)
+                await self._trace_search({**info, "_query": family}, max_price, max_eta)
                 for ev in self._trace_events:
                     yield ev
+                chosen = self._pick_top_card_dish(flt.dish_public(ranked[0]["dish"], ranked[0]["restaurant"]))
                 summary_prefix = (self._last_search_result or {}).get("summary") if self._has_trace_results() else None
-                async for ev in self._add_and_preview(flt.dish_public(ranked[0]["dish"], ranked[0]["restaurant"]), qty, info, summary_prefix=summary_prefix):
+                async for ev in self._add_and_preview(chosen, qty, info, summary_prefix=summary_prefix):
                     yield ev
                 return
 
@@ -1185,7 +1322,7 @@ class LocalPlanner:
                 await self._trace_search(info, max_price, max_eta)
                 for ev in self._trace_events:
                     yield ev
-                chosen = flt.dish_public(ranked[0]["dish"], ranked[0]["restaurant"])
+                chosen = self._pick_top_card_dish(flt.dish_public(ranked[0]["dish"], ranked[0]["restaurant"]))
                 summary_prefix = (self._last_search_result or {}).get("summary") if self._has_trace_results() else None
                 async for ev in self._add_and_preview(chosen, qty, info, summary_prefix=summary_prefix):
                     yield ev
@@ -1266,7 +1403,7 @@ class LocalPlanner:
             await self._trace_search(info, max_price, max_eta)
             for ev in self._trace_events:
                 yield ev
-            chosen = flt.dish_public(ranked[0]["dish"], ranked[0]["restaurant"])
+            chosen = self._pick_top_card_dish(flt.dish_public(ranked[0]["dish"], ranked[0]["restaurant"]))
             summary_prefix = (self._last_search_result or {}).get("summary") if self._has_trace_results() else None
             async for ev in self._add_and_preview(chosen, qty, info, summary_prefix=summary_prefix):
                 yield ev
@@ -1395,6 +1532,8 @@ class LocalPlanner:
             self._trace_events: list[Event] = []
             return
         args: dict[str, Any] = {"city": self.city, "limit": 5}
+        if info.get("_query"):
+            args["query"] = info["_query"]
         if info.get("cuisine"):
             args["cuisine"] = info["cuisine"]
         elif info.get("dessert"):

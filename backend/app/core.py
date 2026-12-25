@@ -128,6 +128,7 @@ class CommerceCore:
             "cart_id": cart.id,
             "restaurant_id": cart.restaurant_id,
             "restaurant_name": rest["name"] if rest else None,
+            "is_open": bool(rest.get("is_open", False)) if rest else False,
             "city": rest["city"] if rest else None,
             "items": items,
             "item_count": sum(i["quantity"] for i in items),

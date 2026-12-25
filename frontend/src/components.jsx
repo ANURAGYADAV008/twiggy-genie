@@ -296,12 +296,17 @@ function computeProvableChecks(cart, user) {
   if (!items.length || !user) return [];
   const checks = [];
   const diet = String(user.diet || "any").toLowerCase();
-  if (diet === "veg" && items.every((i) => i.veg_type === "veg")) {
-    checks.push("Vegetarian");
-  } else if (diet === "jain" && items.every((i) => i.veg_type === "veg" && i.jain_friendly === true)) {
+  const allJain = items.every((i) => i.veg_type === "veg" && i.jain_friendly === true);
+  const allVeg = items.every((i) => i.veg_type === "veg");
+  const allEggSafe = items.every((i) => i.veg_type === "veg" || i.veg_type === "egg");
+  if (allJain) {
     checks.push("Jain");
-  } else if (diet === "eggetarian" && items.every((i) => i.veg_type === "veg" || i.veg_type === "egg")) {
+  } else if (diet === "veg" && allVeg) {
+    checks.push("Vegetarian");
+  } else if (diet === "eggetarian" && allEggSafe) {
     checks.push("Eggetarian");
+  } else if (diet === "any" && allVeg) {
+    checks.push("Vegetarian");
   }
   const avoided = Array.isArray(user.allergens) ? user.allergens : [];
   for (const rawA of avoided) {
@@ -322,6 +327,9 @@ function computeProvableChecks(cart, user) {
     } else if (items.every((i) => Number.isFinite(Number(i.unit_price)) && Number(i.unit_price) <= budget)) {
       checks.push(`Dishes ≤ ${inr(budget)}`);
     }
+  }
+  if (cart?.restaurant_id && cart?.is_open !== false) {
+    checks.push("Open restaurant");
   }
   return checks;
 }
@@ -617,7 +625,7 @@ export function LandingPage({ meta, onOpenAuth }) {
                 <strong>0</strong> constraint violations
               </li>
               <li>
-                <strong>70</strong> unit &amp; integration tests
+                <strong>74</strong> unit &amp; integration tests
               </li>
               <li>
                 <strong>{toolCount}</strong> typed tools shared with MCP

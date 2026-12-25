@@ -2205,3 +2205,101 @@ def test_openai_handles_natural_queries_directly_without_regex_hijacking(monkeyp
     assert parsed is not None
     assert parsed["dish_query"] == "Gulab Jamun (Large)"
     assert parsed["quantity"] == 6
+
+
+def test_browse_turn_leaves_cart_byte_identical(monkeypatch, seed):
+    from app import agent as agent_mod
+    from app.tools import get_core
+
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
+    core = get_core()
+    user = make_user(city="Mumbai", diet="jain", allergens=[])
+
+    # Empty cart stays empty after "Show me a light Jain lunch".
+    events_empty, text_empty = asyncio.run(agent_mod.collect_agent_events(user, "Show me a light Jain lunch", {}))
+    assert not any(n in ("cart", "confirmation", "order") for n, _ in events_empty)
+    assert all(d["name"] == "search_restaurants" for n, d in events_empty if n == "tool_call")
+    assert core.view_cart(user.id)["item_count"] == 0
+    assert "Mumbai" in text_empty
+
+    # Pre-populated cart is byte-identical before and after browse turns.
+    sr = next(d["result"] for n, d in events_empty if n == "tool_result" and d["name"] == "search_restaurants")
+    picked = sr["restaurants"][0]["top_dishes"][0]
+    assert core.add_to_cart(user.id, picked["dish_id"], 1)["ok"]
+    cart_before = json.dumps(core.view_cart(user.id), sort_keys=True)
+
+    for browse_msg in ("recommend spicy under 300", "Show me desserts under 200", "Suggest safe options"):
+        evs, _ = asyncio.run(agent_mod.collect_agent_events(user, browse_msg, {}))
+        assert not any(d["name"] in ("add_to_cart", "preview_order", "place_order") for n, d in evs if n == "tool_call")
+        cart_after = json.dumps(core.view_cart(user.id), sort_keys=True)
+        assert cart_after == cart_before
+
+
+def test_desi_kitchen_74_jain_lunch_single_price_and_eta_source(monkeypatch, seed):
+    from app import agent as agent_mod
+    from app.tools import get_core
+
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
+    core = get_core()
+    user = make_user(city="Mumbai", diet="jain", allergens=[])
+    events, _ = asyncio.run(agent_mod.collect_agent_events(user, "order a light jain lunch", {}))
+    sr = next(d["result"] for n, d in events if n == "tool_result" and d["name"] == "search_restaurants")
+    cart = next(d for n, d in reversed(events) if n == "cart")
+    conf = next(d for n, d in reversed(events) if n == "confirmation")
+
+    # Cart holds the exact dish_id rendered on the top search card.
+    top_rest = sr["restaurants"][0]
+    top_dish = top_rest["top_dishes"][0]
+    cart_item = cart["items"][0]
+    assert cart_item["dish_id"] == top_dish["dish_id"]
+    assert cart_item["name"] == top_dish["name"]
+    assert cart["restaurant_id"] == top_rest["id"]
+    assert cart_item["unit_price"] == top_dish["price"]
+    assert conf["preview"]["items"][0]["unit_price"] == top_dish["price"]
+    assert conf["total"] == top_dish["price"]
+
+    # Preview ETA matches exact card dish ETA and sits inside the card ETA range.
+    card_etas = [d["eta_minutes"] for d in top_rest["top_dishes"]]
+    assert conf["eta_minutes"] == top_dish["eta_minutes"]
+    assert min(card_etas) <= conf["eta_minutes"] <= max(card_etas)
+
+    # Specifically confirm R074 dedupe keeps D1838 (₹341, 38 min), never D1844 (₹409, 30 min).
+    r074 = next((r for r in sr["restaurants"] if r["id"] == "R074"), None)
+    if r074:
+        combos = [d for d in r074["top_dishes"] if d["name"] == "Rava Upma (Combo)"]
+        assert len(combos) == 1
+        assert combos[0]["dish_id"] == "D1838" and combos[0]["price"] == 341
+
+
+def test_spicy_under_300_budget_trap_qty1_and_qty3_totals(monkeypatch, seed):
+    from app import agent as agent_mod
+    from app.tools import get_core
+
+    monkeypatch.setattr(agent_mod, "OPENAI_API_KEY", "")
+    core = get_core()
+    user = make_user(city="Bengaluru", diet="veg", allergens=["peanut"])
+    events, _ = asyncio.run(agent_mod.collect_agent_events(user, "order something spicy under 300 that arrives in 30 minutes", {}))
+    sr = next(d["result"] for n, d in events if n == "tool_result" and d["name"] == "search_restaurants")
+    conf = next(d for n, d in reversed(events) if n == "confirmation")
+    top_rest = sr["restaurants"][0]
+    top_dish = top_rest["top_dishes"][0]
+
+    assert conf["items"][0]["dish_id"] == top_dish["dish_id"]
+    assert conf["items"][0]["unit_price"] == top_dish["price"]
+    assert conf["total"] == top_dish["price"] <= 300
+    assert min(d["eta_minutes"] for d in top_rest["top_dishes"]) <= conf["eta_minutes"] <= max(d["eta_minutes"] for d in top_rest["top_dishes"])
+
+    # Qty 3 total == 3 × exact card price.
+    core.clear_cart(user.id)
+    added3 = core.add_to_cart(user.id, top_dish["dish_id"], 3)
+    assert added3["ok"] is True
+    assert added3["cart"]["total"] == 3 * top_dish["price"]
+
+
+def test_cart_exposes_is_open_for_checks_passed(core, seed):
+    user = make_user(city="Bengaluru", diet="veg", allergens=[])
+    dish = next(d for d in seed.dishes_by_restaurant["R001"] if d["veg_type"] == "veg")
+    res = core.add_to_cart(user.id, dish["id"], 1)
+    assert res["ok"] is True
+    assert res["cart"]["is_open"] is True
+    assert core.view_cart(user.id)["cart"]["is_open"] is True
