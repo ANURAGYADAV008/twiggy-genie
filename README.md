@@ -12,7 +12,7 @@ Twiggy Genie turns a natural-language craving ("spicy under ₹300, arriving in 
 
 | Piece | What it does |
 | --- | --- |
-| **React web app** (`frontend/`) | Auth, streaming chat, live tool trace, cart editor, single-use confirmation card with expiry countdown, live order tracker, profile editor, voice input & spoken replies. Built with Vite and served by FastAPI at `/`. |
+| **React web app** (`frontend/`) | Editorial landing page, auth, streaming chat with in-flow restaurant cards built from tool results, compact tool-trace chip, Cart / Trace / Order rail, single-use confirmation card with expiry countdown, live order tracker, profile editor, voice input & spoken replies. Built with Vite and served by FastAPI at `/`. |
 | **FastAPI backend** (`backend/app/`) | REST API, SSE chat (`POST /api/chat`), JWT + guest + eval-token auth, SQLite persistence, latency metrics, static frontend. |
 | **Agent loop** (`agent.py`) | OpenAI tool-calling loop (max 6 steps) when `OPENAI_API_KEY` is set, with a deterministic **local planner** fallback so the app works with **no API key at all**. |
 | **FastMCP server** (`tools.py`) | Streamable HTTP MCP endpoint at `POST /mcp` exposing the same **8 tools** with Bearer auth (JWT or eval token). |
@@ -83,7 +83,7 @@ twiggy-genie/
 │   ├── run_evals.py       # 40-intent end-to-end eval harness
 │   └── report.json        # latest run: 40/40 passed + latency summary
 ├── tests/
-│   └── test_core.py       # 36 tests: core, guardrails, auth, API, SSE, MCP, OpenAI engine (mocked), eval-user cleanup
+│   └── test_core.py       # 63 tests: core, guardrails, auth, API, SSE, MCP, OpenAI engine (mocked), dish resolution, grounding
 ├── logs/latency.jsonl     # append-only latency records (created at runtime)
 ├── README.md
 └── ARCHITECTURE.md
@@ -207,7 +207,7 @@ All `/api/*` endpoints except `/api/health`, `/health`, `/api/meta`, `/api/eval/
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` (alias `/health`) | Service status, catalogue counts, active engine, tool names, MCP endpoint. |
-| `GET` | `/api/meta` | Public config for the UI: cities, cuisines, diet/allergen options, high-value limit, engine. |
+| `GET` | `/api/meta` | Public config for the UI: cities, cuisines, diet/allergen options, high-value limit, engine, catalogue counts, tool names, MCP endpoint. |
 | `POST` | `/api/eval/token` | Grader/eval route: flat profile `{diet, allergens, city, budget}` → `{"token": "..."}`. |
 | `POST` | `/api/auth/register` | Create account → `{access_token, user}`. |
 | `POST` | `/api/auth/login` | Email/password login → `{access_token, user}`. |
@@ -306,6 +306,13 @@ curl -s -X POST http://127.0.0.1:8000/mcp \
 
 ### Connecting an MCP client
 
+Claude Code one-liner (Streamable HTTP + bearer header):
+
+```bash
+claude mcp add --transport http twiggy-genie http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer twiggy-eval-token"
+```
+
 Generic Streamable HTTP configuration (field names vary by client):
 
 ```json
@@ -368,13 +375,16 @@ With `ORDER_STEP_SECONDS=2.5` the whole delivery takes ~15 s, which makes the UI
 
 ## Frontend tour
 
-- **Auth screen** — Continue as guest, log in (demo shortcut), or sign up with city/diet.
-- **Chat** — streaming assistant tokens, markdown-lite bold, per-message metadata (engine, tool steps, first-token ms, total ms), suggestion cards, quick chips (`view cart`, `preview my order`, `track my order`, `clear cart`).
-- **Live tool trace** — every `tool_call` / `tool_result` with status dot, duration, human summary and expandable JSON arguments.
-- **Side panels** — confirmation card (single-use ID, live 5-minute countdown, high-value warning, Confirm / Not yet), latest order (status stepper, next-update countdown, cancel button, polled every 2 s while active), cart (itemised, qty ±, remove, clear, total, high-value warning, "Preview & place order").
-- **Profile modal** — edit name, city, diet, allergens (chips), per-dish budget and address label; saves via `PATCH /api/auth/me`.
-- **Voice** — mic button uses the Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`, `en-IN`): final transcripts are sent automatically. The header speaker toggle enables `speechSynthesis` read-aloud of completed replies (persisted in `localStorage`). Both degrade gracefully when unsupported.
-- **Responsive, warm dark UI** — hand-written CSS, no UI framework; works from narrow mobile through wide desktop.
+- **Landing page** — editorial cream layout with hairline sections: hero prompt box that carries the typed request into guest auth, a real catalogue-backed preview card (`Paneer biryani, no peanut, under ₹300`), How it works, Guardrails, MCP setup (`claude mcp add --transport http …`) and eval summary. Nav links: Product, How it works, Guardrails, MCP, Evals; CTA: **Try Genie**.
+- **Auth screen** — Continue as guest, log in (demo shortcut), or sign up with city/diet; a prompt typed on the landing page is sent automatically after auth.
+- **Chat** — streaming assistant tokens, markdown-lite bold (raw `###` headings stripped), plain assistant messages with a small leaf avatar, user bubbles with timestamps. Empty state shows the profile chips (diet, allergens, budget — city is in the top bar) and four suggestion cards. UI actions (`Preview`, `Edit cart`, `Confirm order`, `Clear`, `Track`) send `source: "action"` and show small centred action chips instead of fake user bubbles.
+- **Structured results in chat** — every assistant turn with a successful `search_restaurants` or `get_menu` result renders up to 5 restaurant cards directly in the conversation: name, cuisine, rating, ETA (`ETA Y min` or range), Open/Closed badge, up to 3 dish rows (leaf/bowl icon tile, veg/non-veg/egg dot, `jain` badge if `jain_friendly`, `spice X/5`, price, rating, `prep X min`, allergen tags) and `Add +` ↔ quantity stepper wired to the guarded `/api/cart/items` endpoint with `expected_dish_name` / `expected_restaurant_id`. Unsafe or closed dishes show a disabled `Add` with the real reason. A `Filtered for: …` chip lists applied constraints (`vegetarian`, `no peanut`, `spice ≥ 3/5`, `under ₹300`, `ETA ≤ 30 min`).
+- **Tool trace** — collapsed chip `N tools · X.XXs` (sum of real `duration_ms`) expands to per-tool name / ok / duration rows plus engine and `t_first_token_ms` / `t_total_ms` latency. The rail **Trace** tab stays aligned with the latest completed turn that ran tools and persists across 0-tool action turns.
+- **Cart / confirmation / order** — **Your cart** (`Item total`, no delivery fee or taxes in this demo, qty ±, remove, clear, `Checks passed` card when provable, `Preview order`), an inline white confirmation card with 1.5px forest border, `Confirmation expires in M:SS` countdown, dotted item leaders, large serif total, ETA, restaurant + city, saved delivery address (or city-area prompt), **Confirm order →** (`flex: 2`, double-submit guarded) and ghost **Edit cart** (`flex: 1`); **Your order** with a 4-step status timeline (`Confirmed → Preparing → On the way → Delivered`), cancel button while cancellable, and ETA hidden once delivered/cancelled (polled every 2 s while active).
+- **Layout** — ≥1024px: chat column (max 760px) + 360px sticky rail with **Cart | Trace | Order** tabs (Cart default, item-count badge). Below 1024px: single column with sticky bottom cart bar (`Your cart · N items · ₹total`) opening a centered `min(420px, 92vw)` bottom sheet on the Cart tab (cart bar hidden while open).
+- **Profile modal** — edit name, city, diet, allergens (chips), per-dish budget and address label; saving a new city clears the cart and chat, and the modal also offers log out.
+- **Voice** — mic button uses the Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`, `en-IN`). While listening it shows a pulsing ring, the live interim transcript in the composer, an elapsed timer and the hint “Listening… pause to send, tap mic to send now”. Final segments are buffered and sent once after 1.4 s of silence (0.7 s for yes/no/yeah/cancel/confirm); the speech session restarts after 150 ms if the browser ends it early, and tapping the mic mid-turn sends immediately. The header speaker toggle enables `speechSynthesis` read-aloud of completed replies (persisted in `localStorage`) and shows a stop button while speaking.
+- **Design system** — locked cream / ink / forest palette, flat colours, 1px hairlines, no gradients, no food photos, no emoji chrome; serif display, sans body, mono labels. Visible keyboard focus, aria-labelled labels, ≥40px mobile tap targets and `prefers-reduced-motion` support. No UI framework; works from 390px mobile through wide desktop with no horizontal scroll.
 
 ---
 
@@ -395,7 +405,7 @@ Run from the repository root `twiggy-genie/` (UTF-8 env avoids Windows console e
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 
-# 36 unit/integration tests (isolated temp DB; no server needed)
+# 63 unit/integration tests (isolated temp DB; no server needed)
 .\.venv\Scripts\python.exe -m pytest tests -q
 
 # 40-intent end-to-end eval (spawns its own uvicorn on a free port)
@@ -411,7 +421,7 @@ $env:PYTHONIOENCODING = "utf-8"
 
 | Suite | Result |
 | --- | --- |
-| `pytest tests -q` | **51 passed** |
+| `pytest tests -q` | **63 passed** |
 | `evals/run_evals.py` (`engine: local`) | **40 / 40 passed (100%)** |
 | Eval run agent latency (`run_latency`) | Reported separately from historical DB `LatencyLog` rows (which include earlier live `openai` turns with ~2.5s/step LLM calls that drove the mixed-history p95 of ~7.9s). |
 
