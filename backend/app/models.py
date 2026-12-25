@@ -236,6 +236,7 @@ class SearchRestaurantsArgs(ToolArgs):
     allergens: list[str] | None = Field(default=None, description="Allergens to avoid, e.g. ['peanut']. Profile allergens are always enforced.")
     max_eta_minutes: int | None = Field(default=None, description="Maximum delivery ETA in minutes (prep + travel).")
     max_price: int | None = Field(default=None, description="Maximum dish price in rupees.")
+    min_spice_level: int | None = Field(default=None, ge=1, le=5, description="Minimum per-dish spice level (1-5). Use 3 for spicy.")
     min_rating: float | None = Field(default=None, description="Minimum restaurant rating (0-5).")
     open_only: bool = Field(default=True, description="Only include restaurants that are currently open.")
     limit: int = Field(default=8, ge=1, le=50, description="Maximum number of restaurants to return.")
@@ -258,6 +259,8 @@ class AddToCartArgs(ToolArgs):
     dish_id: str = Field(description="Dish id to add, e.g. D0001. Use quantity=0 to remove the dish.")
     quantity: int = Field(default=1, ge=0, le=50, description="Quantity to add (1-50). Use 0 to remove the dish from the cart.")
     restaurant_id: str | None = Field(default=None, description="Restaurant id (optional; inferred from the dish).")
+    expected_dish_name: str | None = Field(default=None, description="Expected dish name for dish_id; if it mismatches, core returns DISH_MISMATCH without mutating the cart.")
+    expected_restaurant_id: str | None = Field(default=None, description="Expected restaurant id for dish_id; if it mismatches, core returns DISH_MISMATCH without mutating the cart.")
     confirmed_high_value: bool = Field(default=False, description="Set true ONLY after the user explicitly confirms a cart total above Rs 2,000.")
     replace_cart: bool = Field(default=False, description="Set true to replace an existing cart from another restaurant.")
 

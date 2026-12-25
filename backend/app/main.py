@@ -399,6 +399,9 @@ async def chat(request: Request, body: ChatRequest, user: User = Depends(get_cur
             "user_id": user.id,
             "engine": done_payload.get("engine", "local"),
             "steps": int(done_payload.get("steps", 0)),
+            "tool_count": len(done_payload.get("tool_calls", [])),
+            "tool_budget": done_payload.get("tool_budget"),
+            "over_budget": bool(done_payload.get("over_budget", False)),
             "t_first_sse_ms": first_sse_ms if first_sse_ms is not None else total_ms,
             "t_first_token_ms": done_payload.get("t_first_token_ms"),
             "t_total_ms": total_ms,
@@ -413,9 +416,21 @@ async def chat(request: Request, body: ChatRequest, user: User = Depends(get_cur
                 "session_id": session.id,
                 "t_first_sse_ms": record["t_first_sse_ms"],
                 "t_total_ms": total_ms,
+                "tool_count": len(record["tool_calls"]),
+                "tool_budget": done_payload.get("tool_budget"),
+                "over_budget": bool(done_payload.get("over_budget", False)),
                 "pending": state.get("pending"),
             }
         )
+        if done_payload.get("over_budget"):
+            log.warning(
+                "tool_budget_exceeded",
+                request_id=request_id,
+                engine=record["engine"],
+                tool_count=len(record["tool_calls"]),
+                tool_budget=done_payload.get("tool_budget"),
+                t_total_ms=total_ms,
+            )
         try:
             session_now = get_chat_session(session.id, user.id)
             if session_now is not None:
@@ -527,17 +542,18 @@ async def clear_cart(user: User = Depends(get_current_user)) -> dict[str, Any]:
 
 @app.post("/api/cart/items")
 async def add_cart_item(payload: dict[str, Any], user: User = Depends(get_current_user)) -> Any:
-    result = call_tool(
-        "add_to_cart",
-        {
-            "dish_id": payload.get("dish_id"),
-            "quantity": payload.get("quantity", 1),
-            "restaurant_id": payload.get("restaurant_id"),
-            "confirmed_high_value": bool(payload.get("confirmed_high_value", False)),
-            "replace_cart": bool(payload.get("replace_cart", False)),
-        },
-        user.id,
-    )
+    args: dict[str, Any] = {
+        "dish_id": payload.get("dish_id"),
+        "quantity": payload.get("quantity", 1),
+        "restaurant_id": payload.get("restaurant_id"),
+        "confirmed_high_value": bool(payload.get("confirmed_high_value", False)),
+        "replace_cart": bool(payload.get("replace_cart", False)),
+    }
+    if payload.get("expected_dish_name"):
+        args["expected_dish_name"] = payload.get("expected_dish_name")
+    if payload.get("expected_restaurant_id"):
+        args["expected_restaurant_id"] = payload.get("expected_restaurant_id")
+    result = call_tool("add_to_cart", args, user.id)
     if not result.get("ok"):
         code = result.get("error")
         http_status = 422

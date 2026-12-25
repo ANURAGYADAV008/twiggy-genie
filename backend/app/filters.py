@@ -251,6 +251,7 @@ def search_restaurants_list(
     allergens: Iterable[str] | None = None,
     max_eta_minutes: int | None = None,
     max_price: int | None = None,
+    min_spice_level: int | None = None,
     min_rating: float | None = None,
     open_only: bool = True,
     lat: float | None = None,
@@ -283,23 +284,34 @@ def search_restaurants_list(
         if min_rating is not None and float(rest.get("rating") or 0) < float(min_rating):
             continue
         matched_query, query_score = _matches_restaurant_query(rest, query)
-        if query and not matched_query:
-            continue
-
         matching_dishes: list[dict[str, Any]] = []
+        dish_query_hits = 0
+        q_tokens = _query_tokens(query) if query else []
         for dish in dishes_by_rest.get(rest["id"], []):
             if not dish_safe(dish, eff_diet, eff_allergens):
                 continue
             if max_price is not None and int(dish["price"]) > int(max_price):
                 continue
+            if min_spice_level is not None and int(dish.get("spice_level") or 0) < int(min_spice_level):
+                continue
             eta = dish_eta(dish, rest, lat, lng)
             if max_eta_minutes is not None and eta > int(max_eta_minutes):
                 continue
-            matching_dishes.append({**dish, "eta_minutes": eta})
+            d_name_l = dish["name"].lower()
+            d_hit = bool(q_tokens) and all(t in d_name_l for t in q_tokens)
+            if d_hit:
+                dish_query_hits += 1
+            matching_dishes.append({**dish, "eta_minutes": eta, "_d_hit": d_hit})
 
+        if query and not matched_query and dish_query_hits == 0:
+            continue
         if not matching_dishes:
             continue
-        matching_dishes.sort(key=lambda d: (-(float(d.get("rating") or 0)), d["eta_minutes"], d["price"]))
+        if query and not matched_query and dish_query_hits > 0:
+            # Show matching dishes first when the query targeted a dish name.
+            matching_dishes = [d for d in matching_dishes if d["_d_hit"]]
+            query_score = max(query_score, 2)
+        matching_dishes.sort(key=lambda d: (-(1 if d.get("_d_hit") else 0), -(float(d.get("rating") or 0)), d["eta_minutes"], d["price"]))
         best = matching_dishes[0]
         eta_minutes = min(d["eta_minutes"] for d in matching_dishes)
         min_price = min(int(d["price"]) for d in matching_dishes)
@@ -328,6 +340,7 @@ def search_restaurants_list(
                     "rating": d["rating"],
                     "veg_type": d["veg_type"],
                     "jain_friendly": bool(d.get("jain_friendly")),
+                    "spice_level": int(d.get("spice_level") or 0),
                     "allergens": list(d.get("allergens") or []),
                     "safe_for_user": True,
                     "unsafe_reasons": [],

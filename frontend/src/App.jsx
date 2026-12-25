@@ -635,10 +635,14 @@ export default function App() {
     mutateCart(async () => {
       const dishId = dish?.id || dish?.dish_id;
       if (!dishId) return;
-      await api("/api/cart/items", {
-        method: "POST",
-        body: { dish_id: dishId, quantity: 1, confirmed_high_value: Boolean(cart?.requires_extra_confirmation) },
-      });
+      const body = {
+        dish_id: dishId,
+        quantity: 1,
+        confirmed_high_value: Boolean(cart?.requires_extra_confirmation),
+      };
+      if (dish?.name) body.expected_dish_name = dish.name;
+      if (dish?.restaurant_id) body.expected_restaurant_id = dish.restaurant_id;
+      await api("/api/cart/items", { method: "POST", body });
     });
 
   // -------------------------------------------------------------------------

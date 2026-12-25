@@ -52,6 +52,23 @@ def _parse_iso(value: str) -> datetime:
     return dt
 
 
+def _norm_dish_name(value: str | None) -> str:
+    return " ".join(str(value or "").strip().lower().split())
+
+
+def _dish_name_matches(expected: str, actual: str) -> bool:
+    exp = _norm_dish_name(expected)
+    act = _norm_dish_name(actual)
+    if not exp:
+        return True
+    if exp == act:
+        return True
+    # Allow matching the base dish family only when the caller did not specify a variant suffix.
+    if "(" not in exp and _norm_dish_name(flt.dish_family(actual)) == exp:
+        return True
+    return False
+
+
 class CommerceCore:
     def __init__(self, seed: SeedData | None = None):
         self.seed = seed or get_seed()
@@ -216,6 +233,7 @@ class CommerceCore:
         allergens: list[str] | None = None,
         max_eta_minutes: int | None = None,
         max_price: int | None = None,
+        min_spice_level: int | None = None,
         min_rating: float | None = None,
         open_only: bool = True,
         limit: int = 8,
@@ -241,6 +259,7 @@ class CommerceCore:
             allergens=allergens,
             max_eta_minutes=max_eta_minutes,
             max_price=max_price,
+            min_spice_level=min_spice_level,
             min_rating=min_rating,
             open_only=open_only,
             lat=lat,
@@ -249,54 +268,124 @@ class CommerceCore:
             profile_diet=user.diet,
             profile_allergens=user.allergens,
         )
+        eff_diet, eff_allergens = flt._effective_constraints(
+            diet=diet,
+            allergens=allergens,
+            profile_diet=user.diet,
+            profile_allergens=user.allergens,
+        )
+        applied_constraints: list[str] = []
+        if eff_diet and eff_diet != "any":
+            applied_constraints.append(flt.DIET_LABELS.get(eff_diet, eff_diet))
+        for a in eff_allergens:
+            applied_constraints.append(f"no {a.replace('_', ' ')}")
+        if cuisine:
+            applied_constraints.append(cuisine)
+        if min_spice_level is not None:
+            applied_constraints.append(f"spice ≥ {int(min_spice_level)}/5")
+        if max_price is not None:
+            applied_constraints.append(f"under ₹{int(max_price)}")
+        if max_eta_minutes is not None:
+            applied_constraints.append(f"ETA ≤ {int(max_eta_minutes)} min")
+        if min_rating is not None:
+            applied_constraints.append(f"rating ≥ {float(min_rating):.1f}")
+
         nearest_alternative: dict[str, Any] | None = None
+        relaxed_constraint: str | None = None
         if not results:
-            eff_diet, eff_allergens = flt._effective_constraints(
-                diet=diet,
-                allergens=allergens,
-                profile_diet=user.diet,
-                profile_allergens=user.allergens,
-            )
-            best_alt: tuple[int, int, float, dict[str, Any], dict[str, Any]] | None = None
-            for rest in self.seed.restaurants:
-                if (rest.get("city") or "").lower() != search_city.lower():
+            relax_checks = [
+                ("ETA", dict(max_eta_minutes=None, max_price=max_price, min_spice_level=min_spice_level)),
+                ("spice level", dict(max_eta_minutes=max_eta_minutes, max_price=max_price, min_spice_level=None)),
+                ("budget", dict(max_eta_minutes=max_eta_minutes, max_price=None, min_spice_level=min_spice_level)),
+            ]
+            for label, overrides in relax_checks:
+                if (
+                    (label == "ETA" and max_eta_minutes is None)
+                    or (label == "spice level" and min_spice_level is None)
+                    or (label == "budget" and max_price is None)
+                ):
                     continue
-                if open_only and not rest.get("is_open", True):
-                    continue
-                for dish in self.seed.dishes_by_restaurant.get(rest["id"], []):
-                    if not flt.dish_safe(dish, eff_diet, eff_allergens):
+                relaxed_hits = flt.search_restaurants_list(
+                    self.seed.restaurants,
+                    self.seed.dishes,
+                    city=search_city,
+                    query=query,
+                    cuisine=cuisine,
+                    diet=diet,
+                    allergens=allergens,
+                    min_rating=min_rating,
+                    open_only=open_only,
+                    lat=lat,
+                    lng=lng,
+                    limit=1,
+                    profile_diet=user.diet,
+                    profile_allergens=user.allergens,
+                    **overrides,
+                )
+                if relaxed_hits:
+                    relaxed_constraint = label
+                    td = (relaxed_hits[0].get("top_dishes") or [None])[0]
+                    if td:
+                        nearest_alternative = {
+                            "dish_id": td["dish_id"],
+                            "dish_name": td["name"],
+                            "price": td["price"],
+                            "veg_type": td.get("veg_type"),
+                            "spice_level": td.get("spice_level"),
+                            "restaurant_id": relaxed_hits[0]["id"],
+                            "restaurant_name": relaxed_hits[0]["name"],
+                            "eta_minutes": td["eta_minutes"],
+                        }
+                    break
+
+            if nearest_alternative is None:
+                best_alt: tuple[int, int, float, dict[str, Any], dict[str, Any]] | None = None
+                for rest in self.seed.restaurants:
+                    if (rest.get("city") or "").lower() != search_city.lower():
                         continue
-                    eta = flt.dish_eta(dish, rest, lat, lng)
-                    cand = (int(dish["price"]), eta, -float(dish.get("rating") or 0), dish, rest)
-                    if best_alt is None or cand[:3] < best_alt[:3]:
-                        best_alt = cand
-            if best_alt is not None:
-                price, eta, _, dish, rest = best_alt
-                nearest_alternative = {
-                    "dish_id": dish["id"],
-                    "dish_name": dish["name"],
-                    "price": price,
-                    "veg_type": dish.get("veg_type"),
-                    "restaurant_id": rest["id"],
-                    "restaurant_name": rest["name"],
-                    "eta_minutes": eta,
-                }
+                    if open_only and not rest.get("is_open", True):
+                        continue
+                    for dish in self.seed.dishes_by_restaurant.get(rest["id"], []):
+                        if not flt.dish_safe(dish, eff_diet, eff_allergens):
+                            continue
+                        eta = flt.dish_eta(dish, rest, lat, lng)
+                        cand = (int(dish["price"]), eta, -float(dish.get("rating") or 0), dish, rest)
+                        if best_alt is None or cand[:3] < best_alt[:3]:
+                            best_alt = cand
+                if best_alt is not None:
+                    price, eta, _, dish, rest = best_alt
+                    nearest_alternative = {
+                        "dish_id": dish["id"],
+                        "dish_name": dish["name"],
+                        "price": price,
+                        "veg_type": dish.get("veg_type"),
+                        "spice_level": int(dish.get("spice_level") or 0),
+                        "restaurant_id": rest["id"],
+                        "restaurant_name": rest["name"],
+                        "eta_minutes": eta,
+                    }
 
         out: dict[str, Any] = {
             "ok": True,
             "city": search_city,
             "count": len(results),
             "restaurants": results,
+            "applied_constraints": applied_constraints,
             "message": f"Found {len(results)} restaurant(s) in {search_city}."
             if results
             else (
-                f"No open restaurants matched in {search_city}. "
-                f"Cheapest safe dish available: ₹{nearest_alternative['price']} "
-                f"({nearest_alternative['dish_name']} at {nearest_alternative['restaurant_name']})."
-                if nearest_alternative
-                else f"No open restaurants matched in {search_city}."
+                f"No open restaurants matched in {search_city}"
+                + (f" — relaxing {relaxed_constraint} finds safe options." if relaxed_constraint else ".")
+                + (
+                    f" Cheapest safe dish available: ₹{nearest_alternative['price']} "
+                    f"({nearest_alternative['dish_name']} at {nearest_alternative['restaurant_name']})."
+                    if nearest_alternative
+                    else ""
+                )
             ),
         }
+        if relaxed_constraint is not None:
+            out["relaxed_constraint"] = relaxed_constraint
         if nearest_alternative is not None:
             out["nearest_alternative"] = nearest_alternative
         return out
@@ -433,6 +522,8 @@ class CommerceCore:
         quantity: int = 1,
         *,
         restaurant_id: str | None = None,
+        expected_dish_name: str | None = None,
+        expected_restaurant_id: str | None = None,
         confirmed_high_value: bool = False,
         replace_cart: bool = False,
     ) -> dict[str, Any]:
@@ -456,6 +547,29 @@ class CommerceCore:
             return _error(
                 "DISH_RESTAURANT_MISMATCH",
                 f"Dish {dish['id']} ({dish['name']}) belongs to {rest['name']} ({rest['id']}), not {restaurant_id}.",
+                dish_id=dish["id"],
+                actual_restaurant_id=rest["id"],
+                actual_restaurant_name=rest["name"],
+            )
+        if expected_restaurant_id and expected_restaurant_id.strip().upper() != rest["id"]:
+            return _error(
+                "DISH_MISMATCH",
+                f"Dish {dish['id']} ({dish['name']}) belongs to {rest['name']}, not restaurant {expected_restaurant_id}. Cart was not changed.",
+                dish_id=dish["id"],
+                expected_restaurant_id=expected_restaurant_id,
+                actual_dish_name=dish["name"],
+                actual_restaurant_id=rest["id"],
+                actual_restaurant_name=rest["name"],
+            )
+        if expected_dish_name and not _dish_name_matches(expected_dish_name, dish["name"]):
+            return _error(
+                "DISH_MISMATCH",
+                f"Dish {dish['id']} is {dish['name']} at {rest['name']}, not {expected_dish_name}. Cart was not changed.",
+                dish_id=dish["id"],
+                expected_dish_name=expected_dish_name,
+                actual_dish_name=dish["name"],
+                actual_restaurant_id=rest["id"],
+                actual_restaurant_name=rest["name"],
             )
 
         # Removing an item (quantity 0) is always allowed.
@@ -518,6 +632,12 @@ class CommerceCore:
                         f"Your cart already has items from {old_name} ({cart.restaurant_id}). "
                         f"Clear the cart or retry with replace_cart=true to switch to {rest['name']} ({rest['id']}).",
                         current_restaurant_id=cart.restaurant_id,
+                        current_restaurant_name=old_name,
+                        requested_restaurant_id=rest["id"],
+                        requested_restaurant_name=rest["name"],
+                        requested_dish_id=dish["id"],
+                        requested_dish_name=dish["name"],
+                        requested_quantity=quantity,
                     )
                 existing_items = {}
                 for row in list(db.scalars(select(CartItem).where(CartItem.cart_id == cart.id))):

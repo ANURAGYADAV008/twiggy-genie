@@ -164,7 +164,8 @@ export function Icon({ name, size = 18, strokeWidth = 1.75, className = "" }) {
 }
 
 export function RichText({ text }) {
-  const parts = String(text || "").split(/(\*\*[^*]+\*\*)/g);
+  const cleaned = String(text || "").replace(/^\s*#{1,6}\s+/gm, "");
+  const parts = cleaned.split(/(\*\*[^*]+\*\*)/g);
   return (
     <>
       {parts.map((part, i) =>
@@ -218,10 +219,13 @@ function splitSentences(text) {
     .filter(Boolean);
 }
 
+const RAW_MD_HEADING_RE = /^\s*#{1,6}\s+/gm;
+
 function stripProseArtifacts(text) {
   return String(text || "")
     .replace(INTERNAL_ID_RE, "")
     .replace(FAKE_LINK_RE, "")
+    .replace(RAW_MD_HEADING_RE, "")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
 }
@@ -894,6 +898,7 @@ function buildResultsModel(trace) {
     menus,
     args: filterArgs,
     filterArgs,
+    appliedConstraints: Array.isArray(lastSearch?.result?.applied_constraints) ? lastSearch.result.applied_constraints : null,
     city: lastSearch?.result?.city || "",
   };
 }
@@ -1006,6 +1011,8 @@ function DishRow({ dish: d, restEta, travelMinutes, closed, cartItems, user, bus
   if (prep !== null) metaParts.push(`prep\u00A0${prep}\u00A0min`);
   else if (displayEta !== null) metaParts.push(`ETA\u00A0${displayEta}\u00A0min`);
 
+  const spice = Number(d.spice_level);
+  const spiceTag = Number.isFinite(spice) && spice > 0 ? `spice ${Math.round(spice)}/5` : "";
   const dietTag = dietTagLabel(d.veg_type);
   const showJainBadge = Boolean(d.jain_friendly) && d.veg_type !== "jain";
   const freeTags = [];
@@ -1028,10 +1035,11 @@ function DishRow({ dish: d, restEta, travelMinutes, closed, cartItems, user, bus
           <span className="dish-name">{d.name}</span>
         </div>
         {metaParts.length > 0 && <p className="dish-meta">{metaParts.join(" · ")}</p>}
-        {(dietTag || showJainBadge || freeTags.length > 0 || (allergens && allergens.length > 0)) && (
+        {(dietTag || showJainBadge || spiceTag || freeTags.length > 0 || (allergens && allergens.length > 0)) && (
           <div className="dish-tags">
             {dietTag && <span className={`dish-tag ${d.veg_type === "veg" || d.veg_type === "jain" ? "tag-safe" : ""}`}>{dietTag}</span>}
             {showJainBadge && <span className="dish-tag tag-safe">jain</span>}
+            {spiceTag && <span className="dish-tag">{spiceTag}</span>}
             {freeTags.map((tag) => (
               <span key={tag} className="dish-tag tag-safe">
                 {tag}
@@ -1166,7 +1174,10 @@ export function StructuredResults({ trace, cart, busy, user, onAddDish, onChange
   if (model.restaurants.length === 0) return null;
 
   const shown = model.restaurants.slice(0, INITIAL_CARD_LIMIT);
-  const filters = provableResultFilters(model.filterArgs, user, shown, model.menus);
+  const filters =
+    model.appliedConstraints && model.appliedConstraints.length > 0
+      ? model.appliedConstraints
+      : provableResultFilters(model.filterArgs, user, shown, model.menus);
   const cartItems = cart?.items || [];
 
   return (

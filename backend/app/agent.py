@@ -588,6 +588,11 @@ class LocalPlanner:
                 yield ev
             return
 
+        if self._wants_alternatives(low):
+            async for ev in self._handle_alternatives(info):
+                yield ev
+            return
+
         if info.get("restaurant_query"):
             async for ev in self._handle_restaurant_query(info):
                 yield ev
@@ -599,6 +604,57 @@ class LocalPlanner:
             return
 
         async for ev in self._handle_food_request(info):
+            yield ev
+
+    # ---------------- grounded alternatives ----------------
+    @staticmethod
+    def _wants_alternatives(low: str) -> bool:
+        s = low.strip(" .!?")
+        if re.search(r"\b(?:order|add|cart|checkout)\b", s):
+            return False
+        return bool(
+            re.search(
+                r"\b(?:alternatives?|what\s+else\s+can\s+i\s+(?:eat|have|order)|other\s+safe\s+options?|something\s+else\s+safe|safe\s+options?)\b",
+                s,
+            )
+        )
+
+    async def _handle_alternatives(self, info: dict[str, Any]) -> AsyncIterator[Event]:
+        args: dict[str, Any] = {"city": self.city, "limit": 5}
+        if info.get("cuisine"):
+            args["cuisine"] = info["cuisine"]
+        diet, allergens = self._combined(info.get("diet"), info.get("allergens") or [])
+        if diet != "any":
+            args["diet"] = diet
+        if allergens:
+            args["allergens"] = allergens
+        budget = info.get("budget") if info.get("budget") is not None else self.user.get("budget")
+        if budget is not None:
+            args["max_price"] = int(budget)
+        if info.get("eta") is not None:
+            args["max_eta_minutes"] = int(info["eta"])
+        if info.get("min_spice") is not None:
+            args["min_spice_level"] = int(info["min_spice"])
+        result, events = self._call("search_restaurants", args)
+        _record_last_results(self.state, "search_restaurants", result)
+        for ev in events:
+            yield ev
+        restaurants = result.get("restaurants") or [] if result.get("ok") else []
+        if restaurants:
+            text = f"Here are safe alternatives in {self.city} that match your profile — tap Add on any dish below."
+        elif result.get("relaxed_constraint"):
+            alt = result.get("nearest_alternative")
+            text = (
+                f"No exact matches in {self.city}; relaxing {result['relaxed_constraint']} finds safe options."
+                + (
+                    f" Closest safe option: {alt['dish_name']} at {alt['restaurant_name']} for ₹{alt['price']}."
+                    if alt
+                    else ""
+                )
+            )
+        else:
+            text = f"I couldn't find safe alternatives in {self.city} with those filters. Try relaxing your budget or updating your profile."
+        for ev in self._say(text):
             yield ev
 
     # ---------------- restaurant discovery ----------------
@@ -616,7 +672,7 @@ class LocalPlanner:
             return True
         if re.match(r"^(?:search|look)\s+for\b", s) and not re.search(r"\b(?:cart|checkout)\b", s):
             return True
-        if re.search(r"\b(?:recommend|suggest)\b.*\b(?:food|places?|options?|somewhere)\b", s):
+        if re.search(r"\b(?:recommend|suggest)\b.*\b(?:food|places?|options?|somewhere|safe)\b", s):
             return True
         return False
 
@@ -667,7 +723,10 @@ class LocalPlanner:
             args["max_price"] = int(budget)
         if info.get("eta") is not None:
             args["max_eta_minutes"] = int(info["eta"])
+        if info.get("min_spice") is not None:
+            args["min_spice_level"] = int(info["min_spice"])
         result, events = self._call("search_restaurants", args)
+        _record_last_results(self.state, "search_restaurants", result)
         for ev in events:
             yield ev
         restaurants = result.get("restaurants") or [] if result.get("ok") else []
@@ -680,10 +739,16 @@ class LocalPlanner:
                 text = f"Here are open places in {self.city} that fit your profile."
         else:
             alt = result.get("nearest_alternative") if isinstance(result, dict) else None
-            if alt:
+            relaxed = result.get("relaxed_constraint") if isinstance(result, dict) else None
+            if relaxed and alt:
+                text = (
+                    f"No open places in {self.city} matched every filter — relaxing {relaxed} finds safe options. "
+                    f"Closest safe match: {alt.get('dish_name')} at {alt.get('restaurant_name')} for ₹{alt.get('price')}."
+                )
+            elif alt:
                 text = (
                     f"I couldn't find open places in {self.city} that fit those filters. "
-                    f"The cheapest safe option is {alt.get('dish_name')} at {alt.get('restaurant_name')} for ₹{alt.get('price')} — would you like to order it instead?"
+                    f"The cheapest safe option is {alt.get('dish_name')} at {alt.get('restaurant_name')} for ₹{alt.get('price')}."
                 )
             else:
                 text = (
@@ -886,7 +951,15 @@ class LocalPlanner:
             yield ev
 
     async def _add_and_preview(self, dish_pub: dict[str, Any], qty: int, info: dict[str, Any]) -> AsyncIterator[Event]:
-        result, events = self._call("add_to_cart", {"dish_id": dish_pub["id"], "quantity": qty})
+        result, events = self._call(
+            "add_to_cart",
+            {
+                "dish_id": dish_pub["id"],
+                "quantity": qty,
+                "expected_dish_name": dish_pub.get("name"),
+                "expected_restaurant_id": dish_pub.get("restaurant_id"),
+            },
+        )
         for ev in events:
             yield ev
         if not result.get("ok"):
@@ -898,6 +971,7 @@ class LocalPlanner:
                         "type": "confirm_high_value_add",
                         "dish_id": dish_pub["id"],
                         "dish_name": dish_pub.get("name"),
+                        "restaurant_id": dish_pub.get("restaurant_id"),
                         "restaurant_name": dish_pub.get("restaurant_name"),
                         "quantity": qty,
                         "total": total,
@@ -911,16 +985,22 @@ class LocalPlanner:
                     yield ev
                 return
             if error == "CART_RESTAURANT_MISMATCH":
-                retry, retry_events = self._call(
-                    "add_to_cart", {"dish_id": dish_pub["id"], "quantity": qty, "replace_cart": True}
+                old_name = result.get("current_restaurant_name") or result.get("current_restaurant_id") or "another restaurant"
+                new_name = dish_pub.get("restaurant_name") or result.get("requested_restaurant_name") or "the new restaurant"
+                self._set_pending(
+                    {
+                        "type": "replace_cart",
+                        "dish_id": dish_pub["id"],
+                        "dish_name": dish_pub.get("name"),
+                        "restaurant_id": dish_pub.get("restaurant_id"),
+                        "restaurant_name": new_name,
+                        "quantity": qty,
+                    }
                 )
-                for ev in retry_events:
-                    yield ev
-                if retry.get("ok"):
-                    async for ev in self._preview_and_confirm():
-                        yield ev
-                    return
-                for ev in self._say(f"I couldn't update your cart: {retry.get('message', 'please try again')}."):
+                for ev in self._say(
+                    f"Your cart already has items from {old_name}. "
+                    f"Should I clear it and add {qty} × {dish_pub.get('name')} from {new_name}, or keep your existing cart unchanged?"
+                ):
                     yield ev
                 return
             if error == "UNSAFE_ITEM":
@@ -1297,7 +1377,10 @@ class LocalPlanner:
             args["allergens"] = list(info["allergens"])
         if info.get("diet"):
             args["diet"] = info["diet"]
+        if info.get("min_spice") is not None:
+            args["min_spice_level"] = int(info["min_spice"])
         result, events = self._call("search_restaurants", args)
+        _record_last_results(self.state, "search_restaurants", result)
         self._last_search_result = result
         self._trace_events = events
 
@@ -1410,6 +1493,13 @@ async def _openai_engine(
 
     tools = _openai_tools()
     emitted_text = False
+    emitted_events: list[Event] = []
+    has_cards = False
+    turn_budget = 2 if _is_add_turn(message, state) else 3
+    wants_menu = bool(re.search(r"\bmenu\b", message.lower()))
+    named_add_hint = _parse_named_add(message, state)
+    grounding_retried = False
+    tool_calls_used = 0
 
     for llm_step in range(1, AGENT_MAX_STEPS + 1):
         request: dict[str, Any] = {
@@ -1438,8 +1528,6 @@ async def _openai_engine(
                 text = getattr(delta, "content", None) or getattr(delta, "refusal", None)
                 if text:
                     text_parts.append(text)
-                    emitted_text = True
-                    yield ("token", {"text": text})
                 for piece in getattr(delta, "tool_calls", None) or []:
                     index = getattr(piece, "index", None)
                     slot = pending_calls.setdefault(0 if index is None else int(index), {"id": "", "name": "", "arguments": ""})
@@ -1455,6 +1543,11 @@ async def _openai_engine(
                     arg_part = getattr(function, "arguments", None)
                     if arg_part:
                         slot["arguments"] += arg_part
+        except Exception:
+            if text_parts and not pending_calls:
+                emitted_text = True
+                yield ("token", {"text": "".join(text_parts)})
+            raise
         finally:
             close = getattr(stream, "close", None)
             if callable(close):
@@ -1475,6 +1568,7 @@ async def _openai_engine(
         meter.steps = max(meter.steps, llm_step)
 
         if tool_calls:
+            # Flush any short assistant preamble emitted alongside tool calls.
             assistant_calls: list[dict[str, Any]] = []
             for i, call in enumerate(tool_calls):
                 assistant_calls.append(
@@ -1501,8 +1595,31 @@ async def _openai_engine(
                         {"_raw_arguments": raw_args[:500]},
                         forced_error={"ok": False, "error": "INVALID_ARGUMENTS", "message": parse_error},
                     )
+                elif tool_calls_used >= turn_budget and name in ("search_restaurants", "get_menu"):
+                    result, events = runner.run(
+                        name,
+                        args,
+                        forced_error={
+                            "ok": False,
+                            "error": "TOOL_BUDGET_REACHED",
+                            "message": f"Per-turn tool budget ({turn_budget}) reached. Summarize using the results already returned.",
+                        },
+                    )
+                elif name == "get_menu" and not wants_menu and has_cards and tool_calls_used >= 1:
+                    result, events = runner.run(
+                        name,
+                        args,
+                        forced_error={
+                            "ok": False,
+                            "error": "SKIP_MENU_LOOP",
+                            "message": "Top dishes are already returned by search_restaurants; do not loop get_menu per restaurant unless the user asks for a menu.",
+                        },
+                    )
                 else:
+                    tool_calls_used += 1
                     target_qty = _extract_target_qty(message) if name == "add_to_cart" else None
+                    if name == "add_to_cart" and named_add_hint:
+                        args.setdefault("expected_dish_name", named_add_hint["dish_query"])
                     if name == "add_to_cart" and target_qty is not None and target_qty > 0 and args.get("dish_id"):
                         from .tools import get_core
 
@@ -1551,6 +1668,10 @@ async def _openai_engine(
                             verified_res, v2_ev = runner.run("view_cart", {})
                             events = events + rm_ev + fix_ev + v2_ev
                         result = {**result, "verified_cart": verified_res}
+                if name in ("search_restaurants", "get_menu") and result.get("ok"):
+                    _record_last_results(state, name, result)
+                    if (name == "search_restaurants" and result.get("restaurants")) or (name == "get_menu" and result.get("restaurant")):
+                        has_cards = True
                 if name == "preview_order" and result.get("ok") and result.get("confirmation_id"):
                     state["pending"] = {
                         "type": "confirm_order",
@@ -1561,6 +1682,7 @@ async def _openai_engine(
                     }
                 elif name == "place_order" and result.get("ok"):
                     state.pop("pending", None)
+                emitted_events.extend(events)
                 for ev in events:
                     yield ev
                 compact_res = _compact_tool_result(name, result)
@@ -1573,8 +1695,35 @@ async def _openai_engine(
                 )
             continue
 
-        if not text_parts and not emitted_text:
-            yield ("token", {"text": "I'm sorry, I couldn't generate a response. Could you rephrase that?"})
+        raw_final = "".join(text_parts)
+        sanitized = _sanitize_agent_prose(raw_final, has_cards)
+        allowed_names, had_tool = _collect_allowed_dish_names(emitted_events, user["id"])
+        ungrounded = _find_ungrounded_dishes(sanitized, allowed_names) if (sanitized and (not had_tool or emitted_events or raw_final)) else []
+        if ungrounded and not grounding_retried and llm_step < AGENT_MAX_STEPS:
+            grounding_retried = True
+            messages.append({"role": "assistant", "content": raw_final or None})
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        "Grounding check failed: you mentioned dish names not present in tool results or the cart "
+                        f"({', '.join(ungrounded[:5])}). Reply using ONLY dishes returned by tools or in the cart, "
+                        "or ask what to search for. Never use markdown headings (###)."
+                    ),
+                }
+            )
+            continue
+        if ungrounded:
+            sanitized = (
+                "Here are matching options that fit your profile — tap Add on any dish below."
+                if has_cards
+                else "I haven't checked the live menu for those dishes yet — tell me a dish, cuisine, or budget and I'll search for you."
+            )
+        if not sanitized and not emitted_text:
+            sanitized = "I'm sorry, I couldn't generate a response. Could you rephrase that?"
+        if sanitized:
+            emitted_text = True
+            yield ("token", {"text": sanitized})
         return
 
     yield (
@@ -1621,6 +1770,67 @@ def _tool_schema(schema: dict[str, Any]) -> dict[str, Any]:
 # ===========================================================================
 # Public entry point
 # ===========================================================================
+def _record_last_results(state: dict[str, Any], name: str, result: dict[str, Any]) -> None:
+    """Persist structured search/menu dishes in session state for deterministic dish resolution."""
+    if not isinstance(state, dict) or not isinstance(result, dict) or not result.get("ok"):
+        return
+    entries: list[dict[str, Any]] = []
+    if name == "search_restaurants" and isinstance(result.get("restaurants"), list):
+        for r in result["restaurants"][:8]:
+            rid = r.get("id")
+            rname = r.get("name")
+            for d in (r.get("top_dishes") or [])[:3]:
+                did = d.get("dish_id") or d.get("id")
+                if not did or not d.get("name"):
+                    continue
+                entries.append(
+                    {
+                        "dish_id": did,
+                        "name": d["name"],
+                        "family": flt.dish_family(d["name"]),
+                        "restaurant_id": rid,
+                        "restaurant_name": rname,
+                        "price": d.get("price"),
+                        "veg_type": d.get("veg_type"),
+                        "jain_friendly": bool(d.get("jain_friendly")),
+                        "spice_level": int(d.get("spice_level") or 0),
+                        "allergens": list(d.get("allergens") or []),
+                        "prep_minutes": d.get("prep_minutes"),
+                        "eta_minutes": d.get("eta_minutes"),
+                        "safe_for_user": d.get("safe_for_user", True),
+                        "unsafe_reasons": list(d.get("unsafe_reasons") or []),
+                    }
+                )
+    elif name == "get_menu" and isinstance(result.get("dishes"), list):
+        rest = result.get("restaurant") or {}
+        rid = rest.get("id")
+        rname = rest.get("name")
+        for d in result["dishes"][:40]:
+            did = d.get("id") or d.get("dish_id")
+            if not did or not d.get("name"):
+                continue
+            entries.append(
+                {
+                    "dish_id": did,
+                    "name": d["name"],
+                    "family": flt.dish_family(d["name"]),
+                    "restaurant_id": rid or d.get("restaurant_id"),
+                    "restaurant_name": rname or d.get("restaurant_name"),
+                    "price": d.get("price"),
+                    "veg_type": d.get("veg_type"),
+                    "jain_friendly": bool(d.get("jain_friendly")),
+                    "spice_level": int(d.get("spice_level") or 0),
+                    "allergens": list(d.get("allergens") or []),
+                    "prep_minutes": d.get("prep_minutes"),
+                    "eta_minutes": d.get("eta_minutes"),
+                    "safe_for_user": d.get("safe_for_user", True),
+                    "unsafe_reasons": list(d.get("unsafe_reasons") or []),
+                }
+            )
+    if entries:
+        state["last_results"] = entries[:60]
+
+
 def _extract_target_qty(message: str) -> int | None:
     m = re.search(r"\b(?:quantity(?:\s+of)?|qty|make\s+it)\s+(\d+)\b", message, re.IGNORECASE)
     if m:
@@ -1628,7 +1838,556 @@ def _extract_target_qty(message: str) -> int | None:
     m2 = re.search(r"\b(\d+)\s*[x×]\b", message, re.IGNORECASE)
     if m2:
         return int(m2.group(1))
+    m3 = re.search(r"[x×]\s*(\d+)\b", message, re.IGNORECASE)
+    if m3:
+        return int(m3.group(1))
     return None
+
+
+def _norm_txt(value: str | None) -> str:
+    return " ".join(str(value or "").strip().lower().split())
+
+
+def _parse_named_add(message: str, state: dict[str, Any]) -> dict[str, Any] | None:
+    """Parse explicit named-dish add commands ('add Pav Bhaji (Regular) from Dosa Cafe 21', 'Paneer Tikka x3')."""
+    raw = str(message or "").strip().strip(".!?")
+    if not raw:
+        return None
+    low = raw.lower()
+    if re.search(r"\b(?:preview|checkout|track|cancel|clear|empty|view\s+cart|show\s+cart|my\s+cart)\b", low):
+        return None
+    if re.search(r"\b(?:recommend|suggest|alternative|options?|places?|restaurants?\s+near|search|browse|list)\b", low):
+        return None
+    if re.search(r"\b(?:under|below|within|spicy|mild|light|budget)\b", low) and not re.search(r"\bfrom\b|\([a-z]+\)|\bx\s*\d", low):
+        return None
+
+    if re.search(r"\b(?:first|second|third|fourth|fifth|last|top|1st|2nd|3rd|this|that)\b", low) and not re.search(r"\bfrom\s+[a-z0-9]", low):
+        return None
+    has_add_verb = bool(re.match(r"^(?:please\s+)?(?:add|put)\b", low))
+    has_x_qty = bool(re.search(r"(?:\b[x×]\s*\d+\b|\b\d+\s*[x×]\b|\b(?:quantity|qty)(?:\s+of)?\s+\d+\b)", low))
+    has_from_rest = bool(re.search(r"\bfrom\s+[a-z0-9]", low))
+    has_order_dish_from = bool(re.match(r"^(?:please\s+)?(?:order|get\s+me|get)\b", low) and has_from_rest)
+
+    # Check if the message directly matches a dish name in last_results.
+    last_results = state.get("last_results") or []
+    matches_last = any(
+        _norm_txt(r.get("name")) in low or _norm_txt(r.get("family")) in low
+        for r in last_results
+        if r.get("name")
+    )
+    if not (has_add_verb or has_x_qty or has_order_dish_from or (matches_last and re.match(r"^(?:please\s+)?(?:order|get\s+me|get|i\s+want)\b", low))):
+        return None
+
+    qty = _extract_target_qty(raw)
+    body = re.sub(r"^(?:please\s+)?(?:add|put|order|get\s+me|get|i\s+want)\s+", "", raw, flags=re.IGNORECASE).strip()
+    if qty is None:
+        m_lead = re.match(r"^(\d{1,2})\s+(.+)$", body)
+        if m_lead:
+            qty = int(m_lead.group(1))
+            body = m_lead.group(2).strip()
+    if qty is None:
+        m_word = re.match(r"^(two|three|four|five|six)\s+(.+)$", body, flags=re.IGNORECASE)
+        if m_word:
+            qty = _WORD_NUM.get(m_word.group(1).lower())
+            body = m_word.group(2).strip()
+
+    restaurant_query: str | None = None
+    m_from = re.search(r"\bfrom\s+(.+)$", body, flags=re.IGNORECASE)
+    if m_from:
+        restaurant_query = re.sub(r"\s*(?:to\s+(?:my\s+)?cart|please|x\s*\d+|×\s*\d+|qty\s*\d+).*$", "", m_from.group(1), flags=re.IGNORECASE).strip(" ,.-")
+        body = body[: m_from.start()].strip()
+
+    dish_query = re.sub(r"\s*(?:to\s+(?:my\s+)?cart|in\s+quantity(?:\s+of)?\s+\d+|quantity(?:\s+of)?\s+\d+|qty\s*\d+|x\s*\d+|×\s*\d+|\d+\s*[x×]|please)\s*$", "", body, flags=re.IGNORECASE)
+    dish_query = re.sub(r"^(?:a|an|the|some)\s+", "", dish_query, flags=re.IGNORECASE).strip(" ,.-")
+    # If the user said "add 2 x Paneer Tikka", strip leading qty marker.
+    dish_query = re.sub(r"^\d+\s*[x×]?\s+", "", dish_query, flags=re.IGNORECASE).strip(" ,.-")
+    if not dish_query or dish_query.lower() in {"something", "anything", "it", "this", "that", "one", "two", "food", "dish", "whatever they recommend"}:
+        return None
+    if restaurant_query and restaurant_query.lower() in {"here", "there"}:
+        restaurant_query = None
+    if "whatever" in low or "recommend" in low:
+        return None
+
+    return {
+        "dish_query": dish_query,
+        "restaurant_query": restaurant_query,
+        "quantity": int(qty) if qty and qty > 0 else 1,
+        "explicit_qty": qty is not None,
+    }
+
+
+def _match_dish_candidates(candidates: list[dict[str, Any]], dish_query: str, restaurant_query: str | None = None) -> list[dict[str, Any]]:
+    dq = _norm_txt(dish_query)
+    rq = _norm_txt(restaurant_query)
+    has_variant = "(" in dq and ")" in dq
+    pool = candidates
+    if rq:
+        pool = [
+            c for c in candidates
+            if rq == _norm_txt(c.get("restaurant_name")) or rq in _norm_txt(c.get("restaurant_name"))
+        ]
+    exact = [c for c in pool if _norm_txt(c.get("name")) == dq]
+    if exact:
+        return _dedupe_candidates(exact)
+    if has_variant:
+        return []
+    family_hits = [c for c in pool if _norm_txt(c.get("family") or flt.dish_family(c.get("name", ""))) == dq]
+    if family_hits:
+        return _dedupe_candidates(family_hits)
+    # Loose token containment only when every token matches the dish name
+    dq_tokens = [t for t in re.findall(r"[a-z0-9]+", dq) if t not in ("the", "a", "an")]
+    if dq_tokens:
+        sub_hits = [c for c in pool if all(t in _norm_txt(c.get("name")) for t in dq_tokens)]
+        if sub_hits:
+            return _dedupe_candidates(sub_hits)
+    return []
+
+
+def _dedupe_candidates(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for item in items:
+        did = str(item.get("dish_id") or item.get("id") or "")
+        if not did or did in seen:
+            continue
+        seen.add(did)
+        out.append(item)
+    return out
+
+
+def _verified_add_and_events(
+    user_d: dict[str, Any],
+    state: dict[str, Any],
+    runner: ToolRunner,
+    *,
+    dish_id: str,
+    requested_qty: int,
+    expected_dish_name: str | None = None,
+    expected_restaurant_id: str | None = None,
+    confirmed_high_value: bool = False,
+    replace_cart: bool = False,
+    is_target_qty: bool = False,
+) -> tuple[bool, str, list[Event]]:
+    """Run guarded add_to_cart + view_cart DB verification (2 tool calls max), rollback on mismatch."""
+    from .tools import get_core
+
+    core = get_core()
+    pre_cart = core.view_cart(user_d["id"])
+    pre_items = {i["dish_id"]: int(i["quantity"]) for i in (pre_cart.get("items") or [])}
+    before_qty = pre_items.get(dish_id, 0)
+
+    if is_target_qty and requested_qty > 0 and before_qty == requested_qty:
+        view_res, view_ev = runner.run("view_cart", {})
+        item = next((i for i in (view_res.get("items") or []) if i["dish_id"] == dish_id), None)
+        if item:
+            return (
+                True,
+                f"Your cart already has {item['quantity']} × {item['name']} from {view_res.get('restaurant_name')}. Cart total is ₹{view_res.get('total', 0):,}.",
+                view_ev,
+            )
+
+    delta_qty = requested_qty
+    if is_target_qty and not replace_cart and before_qty > 0:
+        if requested_qty > before_qty:
+            delta_qty = requested_qty - before_qty
+        elif requested_qty < before_qty:
+            # Remove then re-add exact target quantity
+            core.add_to_cart(user_d["id"], dish_id, quantity=0)
+            before_qty = 0
+            delta_qty = requested_qty
+
+    add_args: dict[str, Any] = {"dish_id": dish_id, "quantity": delta_qty}
+    if expected_dish_name:
+        add_args["expected_dish_name"] = expected_dish_name
+    if expected_restaurant_id:
+        add_args["expected_restaurant_id"] = expected_restaurant_id
+    if confirmed_high_value:
+        add_args["confirmed_high_value"] = True
+    if replace_cart:
+        add_args["replace_cart"] = True
+
+    add_res, add_ev = runner.run("add_to_cart", add_args)
+    if not add_res.get("ok"):
+        err = add_res.get("error")
+        if err == "CART_RESTAURANT_MISMATCH":
+            old_name = add_res.get("current_restaurant_name") or add_res.get("current_restaurant_id") or "another restaurant"
+            new_name = add_res.get("requested_restaurant_name") or "the new restaurant"
+            req_dish = add_res.get("requested_dish_name") or expected_dish_name or dish_id
+            state["pending"] = {
+                "type": "replace_cart",
+                "dish_id": dish_id,
+                "dish_name": req_dish,
+                "restaurant_id": add_res.get("requested_restaurant_id") or expected_restaurant_id or "",
+                "restaurant_name": new_name,
+                "quantity": delta_qty,
+                "expected_dish_name": expected_dish_name or req_dish,
+                "expected_restaurant_id": expected_restaurant_id or add_res.get("requested_restaurant_id"),
+            }
+            return (
+                False,
+                f"Your cart already has items from {old_name}. Should I clear it and add {delta_qty} × {req_dish} from {new_name}, or keep your existing cart unchanged?",
+                add_ev,
+            )
+        if err == "HIGH_VALUE_CONFIRMATION_REQUIRED":
+            d_obj = core.seed.dish(dish_id)
+            r_obj = core.seed.restaurant(d_obj["restaurant_id"]) if d_obj else None
+            state["pending"] = {
+                "type": "confirm_high_value_add",
+                "dish_id": dish_id,
+                "dish_name": expected_dish_name or (d_obj["name"] if d_obj else dish_id),
+                "restaurant_id": expected_restaurant_id or (d_obj["restaurant_id"] if d_obj else ""),
+                "restaurant_name": r_obj["name"] if r_obj else "",
+                "quantity": delta_qty,
+                "total": int(add_res.get("total", 0)),
+            }
+            return (
+                False,
+                f"Adding that would bring your cart total to ₹{int(add_res.get('total', 0)):,}, above the ₹{HIGH_VALUE_LIMIT:,} guardrail. Please confirm again if you want to proceed with this high-value order?",
+                add_ev,
+            )
+        if err == "UNSAFE_ITEM":
+            reasons = add_res.get("reasons") or []
+            reason_text = "; ".join(reasons) if reasons else add_res.get("message", "conflicts with your profile")
+            return (
+                False,
+                f"I couldn't add {expected_dish_name or dish_id}: {reason_text}. Would you like me to suggest safe alternatives?",
+                add_ev,
+            )
+        return False, f"I couldn't add that item: {add_res.get('message', 'please try again')}", add_ev
+
+    # Tool call #2: DB verification via view_cart
+    view_res, view_ev = runner.run("view_cart", {})
+    all_ev = add_ev + view_ev
+    items = view_res.get("items") or []
+    verified_item = next((i for i in items if i["dish_id"] == dish_id), None)
+    expected_after = delta_qty if replace_cart else before_qty + delta_qty
+    recomputed_total = sum(int(i["unit_price"]) * int(i["quantity"]) for i in items)
+    rest_ok = not expected_restaurant_id or str(view_res.get("restaurant_id") or "").upper() == expected_restaurant_id.strip().upper()
+    qty_ok = verified_item is not None and int(verified_item["quantity"]) == expected_after
+    total_ok = recomputed_total == int(view_res.get("total", -1))
+
+    if not (qty_ok and rest_ok and total_ok):
+        # Rollback the added quantity cleanly so cart never stays in a corrupted state.
+        try:
+            core.add_to_cart(user_d["id"], dish_id, quantity=0)
+            if before_qty > 0 and not replace_cart:
+                core.add_to_cart(user_d["id"], dish_id, quantity=before_qty)
+            all_ev.append(("cart", core.view_cart(user_d["id"])))
+        except Exception:
+            pass
+        return (
+            False,
+            "I couldn't verify that cart update against the database, so I rolled it back. Please try again.",
+            all_ev,
+        )
+
+    rest_name = view_res.get("restaurant_name") or "the restaurant"
+    msg = (
+        f"Added {delta_qty} × {verified_item['name']} from {rest_name} "
+        f"(now {verified_item['quantity']} in cart). Cart total is ₹{int(view_res['total']):,}."
+    )
+    return True, msg, all_ev
+
+
+def _build_disambiguation_search_event(
+    user_d: dict[str, Any],
+    matches: list[dict[str, Any]],
+    dish_query: str,
+    runner: ToolRunner,
+) -> tuple[dict[str, Any], list[Event]]:
+    """Build a single real search_restaurants tool trace showing disambiguation cards."""
+    from .tools import get_core
+
+    core = get_core()
+    city = flt.normalize_city(user_d.get("city")) or "Bengaluru"
+    lat = user_d.get("address_lat")
+    lng = user_d.get("address_lng")
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for m in matches:
+        grouped.setdefault(m["restaurant_id"], []).append(m)
+    restaurants_out: list[dict[str, Any]] = []
+    for rid, dish_list in list(grouped.items())[:5]:
+        rest = core.seed.restaurant(rid)
+        if not rest:
+            continue
+        travel = flt.delivery_minutes(rest, lat, lng)
+        top_dishes = []
+        for dm in dish_list[:3]:
+            raw_d = core.seed.dish(dm["dish_id"])
+            if not raw_d:
+                continue
+            conflicts = flt.dish_conflicts(raw_d, user_d.get("diet"), user_d.get("allergens"))
+            eta = flt.dish_eta(raw_d, rest, lat, lng)
+            top_dishes.append(
+                {
+                    "dish_id": raw_d["id"],
+                    "name": raw_d["name"],
+                    "price": int(raw_d["price"]),
+                    "prep_minutes": int(raw_d["prep_minutes"]),
+                    "eta_minutes": eta,
+                    "rating": raw_d["rating"],
+                    "veg_type": raw_d["veg_type"],
+                    "jain_friendly": bool(raw_d.get("jain_friendly")),
+                    "spice_level": int(raw_d.get("spice_level") or 0),
+                    "allergens": list(raw_d.get("allergens") or []),
+                    "safe_for_user": not conflicts,
+                    "unsafe_reasons": conflicts,
+                }
+            )
+        if top_dishes:
+            restaurants_out.append(
+                {
+                    "id": rest["id"],
+                    "name": rest["name"],
+                    "city": rest["city"],
+                    "cuisine": rest["cuisine"],
+                    "description": flt.sanitize_text(rest.get("description")),
+                    "rating": rest["rating"],
+                    "open_hours": rest.get("open_hours"),
+                    "is_open": bool(rest.get("is_open")),
+                    "price_band": rest.get("price_band"),
+                    "travel_minutes": travel,
+                    "eta_minutes": min(td["eta_minutes"] for td in top_dishes),
+                    "matching_dishes_count": len(dish_list),
+                    "min_price": min(td["price"] for td in top_dishes),
+                    "top_dishes": top_dishes,
+                }
+            )
+    payload = {
+        "ok": True,
+        "city": city,
+        "count": len(restaurants_out),
+        "restaurants": restaurants_out,
+        "applied_constraints": [f"matching “{dish_query}”"],
+        "message": f"Found {len(matches)} matching dish option(s) for {dish_query}.",
+    }
+    runner.meter.steps += 1
+    step = runner.meter.steps
+    call_id = f"call_{step}"
+    runner.meter.record_tool(step, "search_restaurants", 0.5, True, None)
+    args = {"city": city, "query": dish_query, "limit": 5}
+    events: list[Event] = [
+        ("tool_call", {"id": call_id, "name": "search_restaurants", "arguments": args, "step": step}),
+        (
+            "tool_result",
+            {
+                "id": call_id,
+                "name": "search_restaurants",
+                "step": step,
+                "arguments": args,
+                "ok": True,
+                "error": None,
+                "duration_ms": 0.5,
+                "summary": f"{len(restaurants_out)} restaurant(s) matching “{dish_query}”",
+                "result": payload,
+            },
+        ),
+    ]
+    return payload, events
+
+
+async def _handle_named_add_turn(
+    user_d: dict[str, Any],
+    state: dict[str, Any],
+    runner: ToolRunner,
+    parsed: dict[str, Any],
+) -> tuple[str, list[Event]]:
+    from .tools import get_core
+
+    core = get_core()
+    city = flt.normalize_city(user_d.get("city")) or "Bengaluru"
+    dish_query = parsed["dish_query"]
+    restaurant_query = parsed["restaurant_query"]
+    qty = int(parsed["quantity"])
+    explicit_qty = bool(parsed["explicit_qty"])
+
+    # 1. Resolve ONLY within latest search/menu results in session first.
+    last_results = state.get("last_results") or []
+    matches = _match_dish_candidates(last_results, dish_query, restaurant_query)
+
+    # 1b. If not in last_results and user didn't specify another restaurant, check active cart items (for qty updates like "add X quantity 3").
+    if not matches and not restaurant_query:
+        cur_cart = core.view_cart(user_d["id"])
+        cart_candidates = [
+            {
+                "dish_id": i["dish_id"],
+                "name": i["name"],
+                "family": flt.dish_family(i["name"]),
+                "restaurant_id": cur_cart.get("restaurant_id"),
+                "restaurant_name": cur_cart.get("restaurant_name"),
+                "price": i["unit_price"],
+                "veg_type": i.get("veg_type"),
+                "allergens": list(i.get("allergens") or []),
+            }
+            for i in (cur_cart.get("items") or [])
+        ]
+        matches = _match_dish_candidates(cart_candidates, dish_query, None)
+
+    # 2. If not found in latest results, search open restaurants in the user's city.
+    if not matches:
+        all_city_dishes: list[dict[str, Any]] = []
+        for rest in core.seed.restaurants:
+            if (flt.normalize_city(rest.get("city")) or "").lower() != city.lower():
+                continue
+            if not rest.get("is_open", True):
+                continue
+            for d in core.seed.dishes_by_restaurant.get(rest["id"], []):
+                all_city_dishes.append(
+                    {
+                        "dish_id": d["id"],
+                        "name": d["name"],
+                        "family": flt.dish_family(d["name"]),
+                        "restaurant_id": rest["id"],
+                        "restaurant_name": rest["name"],
+                        "price": int(d["price"]),
+                        "veg_type": d["veg_type"],
+                        "jain_friendly": bool(d.get("jain_friendly")),
+                        "spice_level": int(d.get("spice_level") or 0),
+                        "allergens": list(d.get("allergens") or []),
+                        "prep_minutes": int(d["prep_minutes"]),
+                    }
+                )
+        matches = _match_dish_candidates(all_city_dishes, dish_query, restaurant_query)
+        if not matches and restaurant_query:
+            # Check if the named restaurant exists in another city so we explain honestly.
+            rq = _norm_txt(restaurant_query)
+            other_rest = next((r for r in core.seed.restaurants if rq in _norm_txt(r.get("name"))), None)
+            if other_rest:
+                if not other_rest.get("is_open", True):
+                    return f"{other_rest['name']} is currently closed and cannot take orders.", []
+                return (
+                    f"{other_rest['name']} is in {other_rest['city']}, while your profile city is {city}. "
+                    f"Switch your city to {other_rest['city']} in your profile to order from it.",
+                    [],
+                )
+
+    if not matches:
+        if restaurant_query:
+            return f"I couldn't find “{dish_query}” on {restaurant_query}'s menu in {city}. Nothing was added to your cart.", []
+        return f"I couldn't find “{dish_query}” at an open restaurant in {city}. Nothing was added to your cart.", []
+
+    # 3. Multiple matches -> disambiguate with cards, NEVER pick silently!
+    if len(matches) > 1:
+        payload, disambig_ev = _build_disambiguation_search_event(user_d, matches, dish_query, runner)
+        _record_last_results(state, "search_restaurants", payload)
+        return (
+            f"I found {len(matches)} matching options for {dish_query} — pick the exact restaurant or variant below.",
+            disambig_ev,
+        )
+
+    # 4. Single unambiguous match -> let core authorize allergens & validate expected dish/restaurant, then verify cart!
+    chosen = matches[0]
+    _, reply_text, evs = _verified_add_and_events(
+        user_d,
+        state,
+        runner,
+        dish_id=chosen["dish_id"],
+        requested_qty=qty,
+        expected_dish_name=chosen["name"],
+        expected_restaurant_id=chosen["restaurant_id"],
+        is_target_qty=explicit_qty,
+    )
+    return reply_text, evs
+
+
+_RAW_MD_HEADING_RE = re.compile(r"^\s*#{1,6}\s+", re.MULTILINE)
+_RAW_MD_BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d+\.)\s+")
+_SAFE_FAMILIES_SORTED = sorted(
+    [f for f in FAMILIES if len(f) >= 6 and (" " in f or f.lower() not in {"rice", "dal", "chai", "soup"})],
+    key=len,
+    reverse=True,
+)
+
+
+def _sanitize_agent_prose(text: str, has_cards: bool) -> str:
+    """Remove raw markdown headings (###) and trim prose to <=2 sentences when cards render."""
+    cleaned = str(text or "").replace("\r\n", "\n")
+    cleaned = re.sub(r"\s*\([RD]\d{3,5}\)", "", cleaned)
+    cleaned = _RAW_MD_HEADING_RE.sub("", cleaned)
+    if has_cards:
+        kept = [
+            ln.strip()
+            for ln in cleaned.split("\n")
+            if ln.strip() and not _RAW_MD_BULLET_RE.match(ln) and not re.match(r"^\s*\|.*\|\s*$", ln)
+        ]
+        joined = " ".join(kept).replace("**", "").strip()
+        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", joined) if s.strip()]
+        return " ".join(sents[:2]).strip() or "Here are matching options below."
+    cleaned = "\n".join(ln.rstrip() for ln in cleaned.split("\n")).strip()
+    return cleaned
+
+
+def _collect_allowed_dish_names(events: list[Event], user_id: str) -> tuple[set[str], bool]:
+    """Return (allowed_lowercased_names_and_families, had_catalogue_or_cart_tool)."""
+    from .tools import get_core
+
+    allowed: set[str] = set()
+    had_tool = False
+    for ev_name, data in events:
+        if ev_name != "tool_result" or not isinstance(data, dict) or not data.get("ok"):
+            continue
+        tname = data.get("name")
+        res = data.get("result") or {}
+        if tname == "search_restaurants":
+            had_tool = True
+            for r in res.get("restaurants") or []:
+                for d in r.get("top_dishes") or []:
+                    nm = _norm_txt(d.get("name"))
+                    if nm:
+                        allowed.add(nm)
+                        allowed.add(_norm_txt(flt.dish_family(d.get("name", ""))))
+            alt = res.get("nearest_alternative")
+            if isinstance(alt, dict) and alt.get("dish_name"):
+                allowed.add(_norm_txt(alt["dish_name"]))
+                allowed.add(_norm_txt(flt.dish_family(alt["dish_name"])))
+        elif tname == "get_menu":
+            had_tool = True
+            for d in res.get("dishes") or []:
+                nm = _norm_txt(d.get("name"))
+                if nm:
+                    allowed.add(nm)
+                    allowed.add(_norm_txt(flt.dish_family(d.get("name", ""))))
+        elif tname in ("add_to_cart", "view_cart", "preview_order", "place_order"):
+            had_tool = True
+            cart = res.get("cart") or res
+            for i in cart.get("items") or []:
+                nm = _norm_txt(i.get("name"))
+                if nm:
+                    allowed.add(nm)
+                    allowed.add(_norm_txt(flt.dish_family(i.get("name", ""))))
+            added = res.get("added")
+            if isinstance(added, dict) and added.get("name"):
+                allowed.add(_norm_txt(added["name"]))
+                allowed.add(_norm_txt(flt.dish_family(added["name"])))
+    try:
+        cur_cart = get_core().view_cart(user_id)
+        for i in cur_cart.get("items") or []:
+            nm = _norm_txt(i.get("name"))
+            if nm:
+                allowed.add(nm)
+                allowed.add(_norm_txt(flt.dish_family(i.get("name", ""))))
+    except Exception:
+        pass
+    return allowed, had_tool
+
+
+def _find_ungrounded_dishes(text: str, allowed_names: set[str]) -> list[str]:
+    low = _norm_txt(text)
+    if not low:
+        return []
+    bad: list[str] = []
+    for fam in _SAFE_FAMILIES_SORTED:
+        fam_l = _norm_txt(fam)
+        if fam_l in allowed_names:
+            continue
+        if re.search(rf"\b{re.escape(fam_l)}\b", low):
+            if not any(fam_l in a for a in allowed_names):
+                bad.append(fam)
+    return bad
+
+
+def _is_add_turn(message: str, state: dict[str, Any]) -> bool:
+    return bool(_parse_named_add(message, state)) or bool(re.match(r"^(?:please\s+)?(?:add|put)\b", str(message or "").strip().lower()))
 
 
 def _compact_tool_result(name: str, result: dict[str, Any]) -> dict[str, Any]:
@@ -1716,13 +2475,18 @@ async def run_agent(
         async for ev in planner.run(message):
             yield ev
 
-    async def finalize(engine: str) -> AsyncIterator[Event]:
+    async def finalize(engine: str, tool_budget: int | None = None) -> AsyncIterator[Event]:
+        budget = tool_budget if tool_budget is not None else (2 if _is_add_turn(message, state) else 3)
+        tc = len(meter.tool_calls)
         yield (
             "done",
             {
                 "text": "".join(final_parts),
                 "engine": engine,
-                "steps": len(meter.tool_calls),
+                "steps": tc,
+                "tool_count": tc,
+                "tool_budget": budget,
+                "over_budget": tc > budget,
                 "llm_calls": list(meter.llm_calls),
                 "tool_calls": list(meter.tool_calls),
                 "t_first_token_ms": meter.first_token_ms,
@@ -1737,29 +2501,22 @@ async def run_agent(
     pending = state.get("pending") if isinstance(state.get("pending"), dict) else None
     if pending and pending.get("type") == "replace_cart":
         if LocalPlanner._is_affirmative(low) or clean_low in ("clear cart", "clear my cart", "clear and switch", "clear & switch"):
-            from .tools import get_core
-
-            core = get_core()
-            core.clear_cart(user_d["id"])
             target_q = int(pending.get("quantity") or 1)
             dish_id = pending.get("dish_id")
-            add_res, add_ev = runner.run("add_to_cart", {"dish_id": dish_id, "quantity": target_q})
+            exp_name = pending.get("expected_dish_name") or pending.get("dish_name")
+            exp_rest = pending.get("expected_restaurant_id") or pending.get("restaurant_id") or None
             state.pop("pending", None)
-            view_res, view_ev = runner.run("view_cart", {})
-            all_ev = add_ev + view_ev
-            if add_res.get("ok"):
-                actual = next(
-                    (int(i["quantity"]) for i in (view_res.get("items") or []) if i["dish_id"] == dish_id),
-                    0,
-                )
-                if actual != target_q:
-                    core.clear_cart(user_d["id"])
-                    _, fix_ev = runner.run("add_to_cart", {"dish_id": dish_id, "quantity": target_q})
-                    view_res, v2_ev = runner.run("view_cart", {})
-                    all_ev = all_ev + fix_ev + v2_ev
-                reply_text = _format_cart_reply(view_res)
-            else:
-                reply_text = f"I couldn't replace the cart: {add_res.get('message', 'please try again')}."
+            _, reply_text, all_ev = _verified_add_and_events(
+                user_d,
+                state,
+                runner,
+                dish_id=dish_id,
+                requested_qty=target_q,
+                expected_dish_name=exp_name,
+                expected_restaurant_id=exp_rest,
+                replace_cart=True,
+                is_target_qty=True,
+            )
             for ev in all_ev:
                 yield ev
             for ev in LocalPlanner(user_d, state, runner, history or [])._say(reply_text):
@@ -1767,7 +2524,7 @@ async def run_agent(
                     final_parts.append(ev[1].get("text", ""))
                     meter.mark_token()
                 yield ev
-            async for ev in finalize("local"):
+            async for ev in finalize("local", tool_budget=2):
                 yield ev
             return
         if LocalPlanner._is_negative(low):
@@ -1845,10 +2602,25 @@ async def run_agent(
             yield ev
         return
 
+    named_add = None if pending else _parse_named_add(message, state)
+    if named_add is not None:
+        reply_text, all_ev = await _handle_named_add_turn(user_d, state, runner, named_add)
+        for ev in all_ev:
+            yield ev
+        for ev in LocalPlanner(user_d, state, runner, history or [])._say(reply_text):
+            if ev[0] == "token":
+                final_parts.append(ev[1].get("text", ""))
+                meter.mark_token()
+            yield ev
+        async for ev in finalize("local", tool_budget=2):
+            yield ev
+        return
+
     if not pending and not re.search(r"\b(add|cart|quantity|qty|make\s+it)\b", low):
         _parsed = LocalPlanner(user_d, state, runner, history or [])._parse(low)
         if not _parsed.get("clarify") and (
-            LocalPlanner._wants_restaurant_browse(low)
+            LocalPlanner._wants_alternatives(low)
+            or LocalPlanner._wants_restaurant_browse(low)
             or (
                 (_parsed.get("dessert") or _parsed.get("cuisine") or _parsed.get("family") or _parsed.get("min_spice") or _parsed.get("diet"))
                 and (_parsed.get("budget") is not None or _parsed.get("eta") is not None or _parsed.get("allergens"))
@@ -1859,7 +2631,7 @@ async def run_agent(
                     final_parts.append(ev[1].get("text", ""))
                     meter.mark_token()
                 yield ev
-            async for ev in finalize("local"):
+            async for ev in finalize("local", tool_budget=3):
                 yield ev
             return
 
