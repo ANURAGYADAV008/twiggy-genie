@@ -16,23 +16,22 @@ import {
 import {
   ALLERGEN_LABELS,
   AuthScreen,
-  CartPanel,
+  ChatEmpty,
   ConfirmationCard,
   DIET_LABELS,
   Icon,
   LandingPage,
   Logo,
   MessageBubble,
-  OrderPanel,
+  OrderRail,
   ProfileModal,
-  ResultsPanel,
-  ToolTracePanel,
   inr,
 } from "./components.jsx";
 
 const EMPTY_CART = { items: [], total: 0, item_count: 0 };
 const ACTIVE_STATUSES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"];
-const AFFIRMATIVE_RE = /^\s*(yes|yeah|yep|yup|y|ok|okay|sure|confirm|confirmed|please do|go ahead|do it|proceed|checkout|place|place order|place it|order it|sounds good|looks good)\b/i;
+const AFFIRMATIVE_RE =
+  /^\s*(yes|yeah|yep|yup|y|ok|okay|sure|confirm|confirmed|please do|go ahead|do it|proceed|checkout|place|place order|place it|order it|sounds good|looks good)\b/i;
 const TTS_KEY = "twiggy_genie_tts";
 
 const SUGGESTIONS = [
@@ -40,51 +39,24 @@ const SUGGESTIONS = [
   { title: "Light Jain lunch", sub: "gentle, satvik-friendly and quick", prompt: "get me a light jain lunch" },
   { title: "Veg dinner, no dairy", sub: "vegetarian and under ₹350", prompt: "a vegetarian dinner without dairy under 350" },
   { title: "Dessert under ₹150", sub: "something sweet to finish", prompt: "a dessert under 150" },
-  { title: "Something nice", sub: "let Genie ask what you fancy", prompt: "something nice" },
-  { title: "Track my order", sub: "see the live simulated status", prompt: "track my order" },
 ];
 
 let idCounter = 0;
 const nextId = (prefix) => `${prefix}-${Date.now()}-${++idCounter}`;
 
-// A trace "pass" has search data when it contains a finished search or menu result.
-const hasSearchData = (items) =>
-  (items || []).some(
-    (t) =>
-      !t.running &&
-      t.ok !== false &&
-      t.result &&
-      (t.name === "search_restaurants" || t.name === "get_menu")
-  );
-
-// Keep the latest restaurant/menu results visible when later turns only preview or place the order.
-function pickResultsTrace(trace, messages, fallback) {
-  if (hasSearchData(trace)) return trace;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const msg = messages[i];
-    if (msg.role === "assistant" && hasSearchData(msg.trace)) return msg.trace;
+function clearUrlHash() {
+  try {
+    if (typeof window !== "undefined" && window.location.hash) {
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    }
+  } catch {
+    /* ignore history errors */
   }
-  return fallback;
 }
 
-function speak(text) {
-  if (!("speechSynthesis" in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-    const clean = String(text || "")
-      .replace(/₹\s?/g, " rupees ")
-      .replace(/\*\*/g, "")
-      .replace(/[•⚠️🎉🧾🛵🛒🧭🧞🟢🔴🥗🍛🍮🌶️👀]/gu, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!clean) return;
-    const utter = new SpeechSynthesisUtterance(clean);
-    utter.lang = "en-IN";
-    utter.rate = 1.03;
-    window.speechSynthesis.speak(utter);
-  } catch {
-    /* speech synthesis is best-effort */
-  }
+function formatElapsed(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 export default function App() {
@@ -107,7 +79,8 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [profileOpen, setProfileOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
-  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [railTab, setRailTab] = useState("cart");
+  const [railOpen, setRailOpen] = useState(false);
   const [tts, setTts] = useState(() => {
     try {
       return localStorage.getItem(TTS_KEY) === "1";
@@ -115,7 +88,9 @@ export default function App() {
       return false;
     }
   });
+  const [speaking, setSpeaking] = useState(false);
   const [listening, setListening] = useState(false);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
   const [voiceSupported, setVoiceSupported] = useState(true);
 
   const ttsRef = useRef(tts);
@@ -127,8 +102,12 @@ export default function App() {
   const silenceTimerRef = useRef(null);
   const voiceSendingRef = useRef(false);
   const voiceRestartTimerRef = useRef(null);
+  const voiceStartRef = useRef(0);
+  const speakTokenRef = useRef(0);
   const chatScrollRef = useRef(null);
   const textareaRef = useRef(null);
+
+  const handleRailOpen = useCallback((next) => setRailOpen(Boolean(next)), []);
 
   const clearVoiceSilenceTimer = () => {
     if (silenceTimerRef.current) {
@@ -165,6 +144,46 @@ export default function App() {
     setListening(false);
   };
 
+  const stopSpeaking = useCallback(() => {
+    speakTokenRef.current += 1;
+    try {
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    } catch {
+      /* ignore */
+    }
+    setSpeaking(false);
+  }, []);
+
+  const speak = useCallback((text) => {
+    if (!("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const clean = String(text || "")
+        .replace(/₹\s?/g, " rupees ")
+        .replace(/\*\*/g, "")
+        .replace(/[•]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!clean) return;
+      const token = ++speakTokenRef.current;
+      const settle = () => {
+        if (speakTokenRef.current === token) setSpeaking(false);
+      };
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.lang = "en-IN";
+      utter.rate = 1.03;
+      utter.onstart = () => {
+        if (speakTokenRef.current === token) setSpeaking(true);
+      };
+      utter.onend = settle;
+      utter.onerror = settle;
+      window.speechSynthesis.speak(utter);
+      setSpeaking(true);
+    } catch {
+      setSpeaking(false);
+    }
+  }, []);
+
   // -------------------------------------------------------------------------
   // Boot: load meta + resume saved session
   // -------------------------------------------------------------------------
@@ -182,6 +201,7 @@ export default function App() {
         try {
           const u = await fetchMe();
           if (cancelled) return;
+          clearUrlHash();
           setUser(u);
           await refreshUserData();
         } catch {
@@ -198,7 +218,12 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Stop voice recognition and drop pending timers when the app unmounts.
+  // Clear a leftover landing hash (#evals, #mcp…) whenever a signed-in chat is shown.
+  useEffect(() => {
+    if (user) clearUrlHash();
+  }, [user]);
+
+  // Stop voice recognition, speech and pending timers when the app unmounts.
   useEffect(
     () => () => {
       wantListeningRef.current = false;
@@ -222,6 +247,13 @@ export default function App() {
           /* ignore */
         }
       }
+      if ("speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          /* ignore */
+        }
+      }
       voiceBufferRef.current = "";
       voiceSendingRef.current = false;
     },
@@ -237,7 +269,27 @@ export default function App() {
   useEffect(() => {
     const el = chatScrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [messages, confirmation]);
+
+  // Keep the composer height in sync with every input source (typing, voice interim transcript).
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(42, Math.min(el.scrollHeight, 140))}px`;
+  }, [input]);
+
+  // Elapsed timer for the listening state (restarts on each listening session, survives browser restarts).
+  useEffect(() => {
+    if (!listening) {
+      setVoiceSeconds(0);
+      return undefined;
+    }
+    const tick = () => setVoiceSeconds(Math.max(0, Math.floor((Date.now() - voiceStartRef.current) / 1000)));
+    tick();
+    const id = setInterval(tick, 250);
+    return () => clearInterval(id);
+  }, [listening]);
 
   // Simulated order tracking: poll while the latest order is active.
   useEffect(() => {
@@ -276,12 +328,15 @@ export default function App() {
   }
 
   const openAuth = (mode = "guest", prompt = "") => {
+    clearUrlHash();
     setAuthMode(mode);
     setAuthPrompt(String(prompt || ""));
     setAuthView("auth");
   };
 
   const handleAuthed = async (auth) => {
+    clearUrlHash();
+    stopSpeaking();
     setToken(auth.access_token);
     setUser(auth.user);
     setMessages([]);
@@ -291,7 +346,8 @@ export default function App() {
     setOrder(null);
     setCart(EMPTY_CART);
     setNotice("");
-    setMobileCartOpen(false);
+    setRailTab("cart");
+    setRailOpen(false);
     setPendingPrompt(authPrompt.trim());
     setAuthPrompt("");
     try {
@@ -304,7 +360,7 @@ export default function App() {
   };
 
   const logout = () => {
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopSpeaking();
     stopVoice();
     clearToken();
     setUser(null);
@@ -317,7 +373,8 @@ export default function App() {
     setNotice("");
     setInput("");
     setProfileOpen(false);
-    setMobileCartOpen(false);
+    setRailTab("cart");
+    setRailOpen(false);
     setAuthView("landing");
     setAuthMode("guest");
     setAuthPrompt("");
@@ -326,7 +383,7 @@ export default function App() {
 
   const newChat = () => {
     if (busy) return;
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopSpeaking();
     stopVoice();
     setMessages([]);
     setTrace([]);
@@ -334,7 +391,8 @@ export default function App() {
     setConfirmation(null);
     setInput("");
     setNotice("");
-    setMobileCartOpen(false);
+    setRailTab("cart");
+    setRailOpen(false);
   };
 
   // -------------------------------------------------------------------------
@@ -344,11 +402,12 @@ export default function App() {
     async (rawText) => {
       const text = String(rawText ?? "").trim();
       if (!text || busy) return;
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      stopSpeaking();
 
       const assistantId = nextId("a");
-      const userMsg = { id: nextId("u"), role: "user", text };
-      const assistantMsg = { id: assistantId, role: "assistant", text: "", streaming: true, trace: [] };
+      const now = Date.now();
+      const userMsg = { id: nextId("u"), role: "user", text, ts: now };
+      const assistantMsg = { id: assistantId, role: "assistant", text: "", ts: now, streaming: true, trace: [] };
 
       setMessages((prev) => [...prev, userMsg, assistantMsg]);
       setTrace([]);
@@ -356,12 +415,14 @@ export default function App() {
       setBusy(true);
       setNotice("");
       if (textareaRef.current) textareaRef.current.style.height = "auto";
-      // A non-affirmative reply abandons any pending confirmation shown in the sidebar.
+      // A non-affirmative reply abandons any pending confirmation shown in the rail.
       setConfirmation((prev) => (prev && !AFFIRMATIVE_RE.test(text) ? null : prev));
 
       let fullText = "";
       const patchAssistant = (patch) =>
-        setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...(typeof patch === "function" ? patch(m) : patch) } : m)));
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? { ...m, ...(typeof patch === "function" ? patch(m) : patch) } : m))
+        );
 
       const onEvent = (event, data) => {
         if (event === "meta") {
@@ -404,6 +465,10 @@ export default function App() {
         } else if (event === "order") {
           setOrder(data);
           setConfirmation(null);
+          if (data) {
+            setRailTab("order");
+            setRailOpen(true);
+          }
         } else if (event === "error") {
           setNotice(data?.message ? `Error: ${data.message}` : "Something went wrong. Please try again.");
         } else if (event === "done") {
@@ -434,6 +499,7 @@ export default function App() {
           streaming: false,
           text: m.text || "Sorry — I couldn't complete that request.",
           error: msg,
+          retryText: text,
         }));
         setNotice(msg);
       } finally {
@@ -461,7 +527,7 @@ export default function App() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [busy, sessionId]
+    [busy, sessionId, speak, stopSpeaking]
   );
   sendRef.current = sendMessage;
 
@@ -515,7 +581,7 @@ export default function App() {
       await api("/api/cart/items", { method: "POST", body: { dish_id: item.dish_id, quantity: 0 } });
     });
 
-  // Add a dish straight from the results card using the same guarded cart endpoint.
+  // Add a dish straight from a results card using the same guarded cart endpoint.
   const handleAddDish = (dish) =>
     mutateCart(async () => {
       const dishId = dish?.id || dish?.dish_id;
@@ -591,6 +657,7 @@ export default function App() {
 
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
+      setSpeaking(false);
       if (window.speechSynthesis.speaking) {
         setNotice("Voice replies are still speaking — tap the mic again in a moment.");
         return;
@@ -633,14 +700,15 @@ export default function App() {
     const scheduleSilenceCheck = () => {
       clearVoiceSilenceTimer();
       const trimmed = voiceBufferRef.current.trim();
-      const quickReply = /^(yes|no|yeah|cancel|confirm)$/i.test(trimmed);
-      silenceTimerRef.current = setTimeout(
-        () => {
-          silenceTimerRef.current = null;
-          finishVoiceTurn();
-        },
-        quickReply ? 700 : 1400
-      );
+      if (!trimmed && !interimText.trim()) return;
+      const quickReply = /^(yes|no|yeah|yep|cancel|confirm)$/i.test(trimmed.replace(/[.,!?]+$/g, ""));
+      // Only send automatically once we have finalized text; if only interim text arrived,
+      // wait longer before settling so mid-sentence pauses never send prematurely.
+      const delay = !trimmed ? 2200 : quickReply ? 700 : 1400;
+      silenceTimerRef.current = setTimeout(() => {
+        silenceTimerRef.current = null;
+        if (voiceBufferRef.current.trim()) finishVoiceTurn();
+      }, delay);
     };
 
     rec.onresult = (event) => {
@@ -715,6 +783,7 @@ export default function App() {
     voiceBufferRef.current = "";
     voiceSendingRef.current = false;
     recognitionRef.current = rec;
+    voiceStartRef.current = Date.now();
     try {
       rec.start();
       setListening(true);
@@ -731,16 +800,14 @@ export default function App() {
   };
 
   const toggleTts = () => {
-    setTts((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(TTS_KEY, next ? "1" : "0");
-      } catch {
-        /* ignore */
-      }
-      if (!next && "speechSynthesis" in window) window.speechSynthesis.cancel();
-      return next;
-    });
+    const next = !tts;
+    setTts(next);
+    try {
+      localStorage.setItem(TTS_KEY, next ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+    if (!next) stopSpeaking();
   };
 
   // -------------------------------------------------------------------------
@@ -757,12 +824,15 @@ export default function App() {
       const c = await fetchCart().catch(() => null);
       setCart(c?.ok ? c : EMPTY_CART);
       if (cityChanged) {
+        stopSpeaking();
         setConfirmation(null);
         setSessionId(null);
         setMessages([]);
         setTrace([]);
         setOrder(null);
         setProfileOpen(false);
+        setRailTab("cart");
+        setRailOpen(false);
         setNotice(`City changed to ${updated.city} — cart cleared. Search again for restaurants near you.`);
       } else {
         setProfileOpen(false);
@@ -778,17 +848,17 @@ export default function App() {
   // -------------------------------------------------------------------------
   const profileChips = useMemo(() => {
     if (!user) return [];
-    const chips = [user.city, DIET_LABELS[user.diet] || user.diet];
-    (user.allergens || []).forEach((a) => chips.push(`no ${ALLERGEN_LABELS[a] || a}`));
-    if (user.budget) chips.push(`budget ₹${user.budget}`);
-    return chips;
+    const chips = [user.city, DIET_LABELS[user.diet] || user.diet || "Any diet"];
+    (user.allergens || []).forEach((a) => chips.push(`no ${(ALLERGEN_LABELS[a] || a).toLowerCase()}`));
+    if (user.budget) chips.push(inr(user.budget));
+    return chips.filter(Boolean);
   }, [user]);
 
   if (booting) {
     return (
       <div className="boot-screen">
         <Logo />
-        <div className="boot-dots">
+        <div className="boot-dots" aria-hidden="true">
           <i />
           <i />
           <i />
@@ -817,35 +887,37 @@ export default function App() {
 
   const cartIsBusy = busy || cartBusy;
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-  const traceForView = trace.length ? trace : lastAssistant?.trace || [];
-  const resultsTrace = pickResultsTrace(trace, messages, traceForView);
-  const engine = meta?.engine || "local";
+  const lastUser = [...messages].reverse().find((m) => m.role === "user");
   const noticeIsError = /error|failed|could not|denied|isn't supported|not supported|can't/i.test(notice);
-
-  const confirmationCard = confirmation ? (
-    <ConfirmationCard
-      confirmation={confirmation}
-      busy={busy}
-      onConfirm={() => sendMessage("yes")}
-      onDecline={() => sendMessage("no")}
-    />
-  ) : null;
-
-  const cartPanel = (
-    <CartPanel
-      cart={cart}
-      busy={cartIsBusy}
-      hasConfirmation={Boolean(confirmation)}
-      onPreview={() => sendMessage(confirmation ? "yes" : "preview my order")}
-      onClear={() => sendMessage("clear cart")}
-      onChangeQty={handleQty}
-      onRemove={handleRemove}
-    />
-  );
-
-  const orderPanel = <OrderPanel order={order} busy={busy} onRefresh={refreshOrder} onCancel={handleCancelOrder} />;
-  const cartCount = cart?.item_count || (cart?.items || []).reduce((sum, i) => sum + (i.quantity || 0), 0);
   const firstName = String(user.name || "there").split(" ")[0];
+  const displayName = String(user.name || "Guest");
+  const orderStatus = String(order?.status || "").toUpperCase();
+  const activeOrder = Boolean(order) && ACTIVE_STATUSES.includes(orderStatus);
+  const cartHasItems = (cart?.items || []).length > 0;
+
+  let quickChips = [];
+  if (confirmation) {
+    quickChips = [
+      { key: "confirm", label: "Confirm", prompt: "yes", primary: true },
+      { key: "edit", label: "Edit", prompt: "no" },
+    ];
+  } else if (cartHasItems) {
+    quickChips = [{ key: "preview", label: "Preview order", prompt: "preview my order" }];
+  } else if (activeOrder) {
+    quickChips = [{ key: "track", label: "Track order", prompt: "track my order" }];
+  }
+
+  const handleQuickChip = (chip) => {
+    sendMessage(chip.prompt);
+  };
+
+  const handleMicButton = () => {
+    if (speaking && !listening) {
+      stopSpeaking();
+      return;
+    }
+    toggleVoice();
+  };
 
   return (
     <div className="app-shell">
@@ -853,64 +925,53 @@ export default function App() {
         <div className="topbar-inner">
           <div className="topbar-left">
             <Logo small />
-            <nav className="topbar-nav hide-sm" aria-label="Primary">
-              <button type="button" className="nav-tab active" onClick={newChat}>Home</button>
-              <button type="button" className="nav-tab" onClick={() => sendMessage("recommend popular restaurants near me")} disabled={busy}>Discover</button>
-              <button type="button" className="nav-tab" onClick={() => sendMessage("track my order")} disabled={busy}>Orders</button>
-            </nav>
           </div>
-          <div className="topbar-center">
+          <div className="topbar-right">
             <button
               type="button"
               className="city-selector"
               onClick={() => setProfileOpen(true)}
               title="Change city in your profile"
+              aria-label={`City ${user.city}. Change city`}
             >
-              <Icon name="pin" size={15} />
+              <Icon name="pin" size={14} />
               <span>{user.city}</span>
-              <Icon name="chevronDown" size={14} />
+              <Icon name="chevronDown" size={13} />
             </button>
-            <form
-              className="topbar-search hide-sm"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const q = e.currentTarget.elements.q.value.trim();
-                if (!q || busy) return;
-                sendMessage(`search for ${q}`);
-                e.currentTarget.reset();
-              }}
-            >
-              <Icon name="search" size={14} />
-              <input name="q" type="search" placeholder="Search dishes, cuisines…" aria-label="Search dishes or cuisines" />
-            </form>
-          </div>
-          <div className="topbar-right">
-            <span className="engine-indicator" title="Agent engine">
-              engine <strong>{engine}</strong>
-            </span>
             <button
               type="button"
-              className={`icon-toggle voice-toggle ${tts ? "on" : ""}`}
+              className={`icon-toggle tts-toggle ${tts ? "on" : ""}`}
               onClick={toggleTts}
               title={tts ? "Voice replies on" : "Read replies aloud"}
               aria-pressed={tts}
               aria-label={tts ? "Voice replies on" : "Voice replies off"}
             >
-              <Icon name={tts ? "volumeOn" : "volumeOff"} size={16} />
-              <span className="hide-sm">Voice</span>
+              <Icon name={tts ? "volumeOn" : "volumeOff"} size={17} />
+              <span className="hide-sm">{tts ? "Voice on" : "Voice"}</span>
             </button>
-            <button type="button" className="profile-chip" onClick={() => setProfileOpen(true)} title="Edit profile">
-              <span className="avatar">{(user.name || "G").slice(0, 1).toUpperCase()}</span>
-              <span className="profile-chip-text">
-                <strong>{user.name}</strong>
-                <small>{profileChips.slice(0, 3).join(" · ")}</small>
+            <button
+              type="button"
+              className="profile-btn"
+              onClick={() => setProfileOpen(true)}
+              title="Edit profile"
+              aria-label={`Profile: ${displayName}`}
+            >
+              <span className="avatar" aria-hidden="true">
+                {(displayName || "G").slice(0, 1).toUpperCase()}
               </span>
+              <span className="hide-sm profile-btn-name">{displayName}</span>
             </button>
-            <button type="button" className="btn btn-secondary btn-sm new-chat-btn" onClick={newChat} disabled={busy} title="Start a new chat">
-              <Icon name="plus" size={15} />
-              <span className="hide-sm">New chat</span>
+            <button
+              type="button"
+              className="icon-btn new-chat-btn"
+              onClick={newChat}
+              disabled={busy}
+              title="New chat"
+              aria-label="New chat"
+            >
+              <Icon name="compose" size={17} />
             </button>
-            <button type="button" className="icon-btn" onClick={logout} title="Log out" aria-label="Log out">
+            <button type="button" className="icon-btn logout-btn" onClick={logout} title="Log out" aria-label="Log out">
               <Icon name="logout" size={17} />
             </button>
           </div>
@@ -919,165 +980,184 @@ export default function App() {
 
       <main className="workspace">
         <section className="chat-panel" aria-label="Chat">
-          <header className="chat-head editorial-head">
-            <div className="editorial-head-top">
-              <span className="eyebrow">AI ASSISTANT</span>
-              <span className="live-pill">
-                <i className="live-dot" />
-                Live · {engine === "openai" ? meta?.openai_model || "GPT-4o" : "Local"}
-              </span>
-            </div>
-            <div className="editorial-greeting">
-              <h2>Good evening, {firstName}.</h2>
-              <p className="serif-italic">What shall we order tonight?</p>
-            </div>
-          </header>
-
           <div className="chat-scroll" ref={chatScrollRef}>
-            {messages.length === 0 ? (
-              <div className="welcome">
-                <p className="welcome-sub">
-                  I&apos;ll find something that fits your profile — <strong>{DIET_LABELS[user.diet] || user.diet}</strong>
-                  {(user.allergens || []).length > 0 ? `, avoiding ${user.allergens.map((a) => ALLERGEN_LABELS[a] || a).join(" & ")}` : ""} — in{" "}
-                  <strong>{user.city}</strong>. I always show a preview and ask before placing an order.
-                </p>
-                <div className="suggestions">
-                  {SUGGESTIONS.map((s) => (
-                    <button key={s.title} type="button" className="suggestion" onClick={() => sendMessage(s.prompt)}>
-                      <strong>{s.title}</strong>
-                      <small>{s.sub}</small>
-                    </button>
-                  ))}
-                </div>
-                <p className="welcome-fine">
-                  Guardrails: closed restaurants are blocked · unsafe dishes can&apos;t be added · orders above ₹2,000 need a second explicit
-                  confirmation · confirmation links expire in 5 minutes.
-                </p>
-              </div>
-            ) : (
-              <div className="messages">
-                {messages.map((m) => (
-                  <MessageBubble key={m.id} message={m} />
+            <div className="chat-inner">
+              <div className="profile-chips" role="group" aria-label="Your food profile">
+                {profileChips.map((chip, i) => (
+                  <button
+                    key={`${chip}-${i}`}
+                    type="button"
+                    className="profile-chip"
+                    onClick={() => setProfileOpen(true)}
+                    title="Edit your food profile"
+                  >
+                    {chip}
+                  </button>
                 ))}
               </div>
-            )}
-          </div>
 
-          {notice && (
-            <div className={`notice ${noticeIsError ? "notice-danger" : ""}`} role="status">
-              <span>{notice}</span>
-              <button type="button" className="icon-btn" onClick={() => setNotice("")} aria-label="Dismiss">
-                <Icon name="close" size={14} />
-              </button>
-            </div>
-          )}
-
-          <div className="composer-wrap">
-            <div className={`mobile-cart ${mobileCartOpen ? "open" : ""}`}>
-              <button
-                type="button"
-                className="mobile-cart-toggle"
-                onClick={() => setMobileCartOpen((open) => !open)}
-                aria-expanded={mobileCartOpen}
-                aria-controls="mobile-cart-sheet"
-              >
-                <span className="mc-left">
-                  <Icon name="cart" size={16} />
-                  <span>Your order</span>
-                  {cartCount > 0 && (
-                    <span className="mc-count">
-                      {cartCount} item{cartCount === 1 ? "" : "s"} · {inr(cart.total)}
-                    </span>
+              {messages.length === 0 ? (
+                <ChatEmpty firstName={firstName} suggestions={SUGGESTIONS} busy={busy} onPick={sendMessage} />
+              ) : (
+                <div className="messages">
+                  {messages.map((m) => (
+                    <MessageBubble
+                      key={m.id}
+                      message={m}
+                      cart={cart}
+                      busy={cartIsBusy}
+                      user={user}
+                      onAddDish={handleAddDish}
+                      onChangeQty={handleQty}
+                      onRetry={sendMessage}
+                    />
+                  ))}
+                  {confirmation && (
+                    <ConfirmationCard
+                      confirmation={confirmation}
+                      busy={cartIsBusy}
+                      user={user}
+                      onConfirm={() => sendMessage("yes")}
+                      onDecline={() => sendMessage("no")}
+                    />
                   )}
-                </span>
-                <span className="mc-right">
-                  {confirmation && <span className="mc-badge">Confirm</span>}
-                  <Icon name="chevronDown" size={16} className="mc-chevron" />
-                </span>
-              </button>
-              {mobileCartOpen && (
-                <div className="mobile-cart-sheet" id="mobile-cart-sheet">
-                  {confirmationCard}
-                  {cartPanel}
-                  {orderPanel}
                 </div>
               )}
             </div>
+          </div>
 
-            <div className="quick-chips">
-              {[
-                ["View cart", "view cart"],
-                ["Preview order", "preview my order"],
-                ["Track order", "track my order"],
-                ["Clear cart", "clear cart"],
-              ].map(([label, prompt]) => (
-                <button key={prompt} type="button" className="quick-chip" onClick={() => sendMessage(prompt)} disabled={busy}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            <form
-              className={`composer ${listening ? "listening" : ""}`}
-              onSubmit={(e) => {
-                e.preventDefault();
-                sendMessage(input);
-              }}
-            >
-              <button
-                type="button"
-                className={`mic-btn ${listening ? "on" : ""}`}
-                onClick={toggleVoice}
-                title={voiceSupported ? (listening ? "Stop listening" : "Speak to Genie") : "Voice input not supported in this browser"}
-                aria-label={listening ? "Stop voice input" : "Start voice input"}
-                aria-pressed={listening}
+          <div className="composer-dock">
+            <div className="composer-inner">
+              {notice && (
+                <div className={`notice ${noticeIsError ? "notice-danger" : ""}`} role={noticeIsError ? "alert" : "status"}>
+                  <span className="notice-text">{notice}</span>
+                  {noticeIsError && lastUser?.text && !busy && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm notice-retry"
+                      onClick={() => sendMessage(lastUser.text)}
+                    >
+                      Retry
+                    </button>
+                  )}
+                  <button type="button" className="icon-btn-sm" onClick={() => setNotice("")} aria-label="Dismiss notice">
+                    <Icon name="close" size={14} />
+                  </button>
+                </div>
+              )}
+
+              {quickChips.length > 0 && (
+                <div className="mobile-context-chips" role="group" aria-label="Contextual actions">
+                  {quickChips.map((chip) => (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      className={`quick-chip ${chip.primary ? "primary" : ""}`}
+                      onClick={() => handleQuickChip(chip)}
+                      disabled={busy}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {listening && (
+                <div className="voice-hint" role="status" aria-live="polite">
+                  <span className="voice-pulse" aria-hidden="true" />
+                  <span className="voice-hint-text">Listening… pause to send, tap mic to send now</span>
+                  <span className="voice-waveform" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span className="voice-timer" aria-hidden="true">
+                    {formatElapsed(voiceSeconds)}
+                  </span>
+                </div>
+              )}
+
+              <form
+                className={`composer ${listening ? "is-listening" : ""} ${speaking && !listening ? "is-speaking" : ""}`}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  sendMessage(input);
+                }}
               >
-                <Icon name={listening ? "stop" : "mic"} size={17} />
-              </button>
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                value={input}
-                onChange={(e) => {
-                  setInput(e.target.value);
-                  const el = e.target;
-                  el.style.height = "auto";
-                  el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    sendMessage(input);
+                <button
+                  type="button"
+                  className={`mic-btn ${listening ? "on" : ""} ${speaking && !listening ? "speaking" : ""}`}
+                  onClick={handleMicButton}
+                  title={
+                    speaking && !listening
+                      ? "Stop speaking"
+                      : voiceSupported
+                        ? listening
+                          ? "Stop listening and send"
+                          : "Speak to Genie"
+                        : "Voice input not supported in this browser"
                   }
-                }}
-                placeholder={listening ? "Listening… speak your order" : "Ask Twiggy anything…"}
-                aria-label="Message Twiggy Genie"
-                maxLength={2000}
-              />
-              <button type="submit" className="send-btn" disabled={busy || !input.trim()} aria-label="Send message">
-                {busy ? <span className="spinner" /> : <Icon name="send" size={17} />}
-              </button>
-            </form>
-            <p className="composer-hint">
-              Enter to send · Shift+Enter for a new line ·{" "}
-              {listening ? "Listening… click stop to finish" : "Voice input uses your browser microphone"}
-            </p>
+                  aria-label={
+                    speaking && !listening
+                      ? "Stop speaking"
+                      : listening
+                        ? "Stop voice input and send"
+                        : "Start voice input"
+                  }
+                  aria-pressed={listening}
+                >
+                  {listening && <span className="mic-ring" aria-hidden="true" />}
+                  <Icon name={listening || speaking ? "stop" : "mic"} size={18} />
+                </button>
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={input}
+                  onChange={(e) => {
+                    setInput(e.target.value);
+                    const el = e.target;
+                    el.style.height = "auto";
+                    el.style.height = `${Math.max(42, Math.min(el.scrollHeight, 140))}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      sendMessage(input);
+                    }
+                  }}
+                  placeholder={listening ? "Listening…" : "Ask Twiggy anything..."}
+                  aria-label="Message Twiggy Genie"
+                  maxLength={2000}
+                />
+                <button type="submit" className="send-btn" disabled={busy || !input.trim()} aria-label="Send message" title="Send">
+                  {busy ? <span className="spinner" aria-hidden="true" /> : <Icon name="send" size={17} />}
+                </button>
+              </form>
+            </div>
           </div>
         </section>
 
-        <ResultsPanel
-          trace={resultsTrace}
+        <OrderRail
+          tab={railTab}
+          onTab={setRailTab}
+          open={railOpen}
+          onOpenChange={handleRailOpen}
           cart={cart}
+          confirmation={confirmation}
+          order={order}
+          trace={trace}
+          lastAssistant={lastAssistant}
           busy={cartIsBusy}
-          onAddDish={handleAddDish}
-          onChangeQty={handleQty}
           user={user}
+          onPreview={() => sendMessage("preview my order")}
+          onClear={() => sendMessage("clear cart")}
+          onChangeQty={handleQty}
+          onRemove={handleRemove}
+          onRefreshOrder={refreshOrder}
+          onCancelOrder={handleCancelOrder}
         />
-
-        <aside className="side-panel" aria-label="Order details">
-          {confirmationCard}
-          {cartPanel}
-          {orderPanel}
-        </aside>
       </main>
 
       {profileOpen && (
@@ -1087,6 +1167,7 @@ export default function App() {
           saving={savingProfile}
           onClose={() => setProfileOpen(false)}
           onSave={saveProfile}
+          onLogout={logout}
         />
       )}
     </div>

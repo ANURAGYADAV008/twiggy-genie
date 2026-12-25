@@ -94,6 +94,7 @@ const ICON_PATHS = {
     </>
   ),
   chevronDown: <path d="m6 9 6 6 6-6" />,
+  chevronUp: <path d="m18 15-6-6-6 6" />,
   compose: (
     <>
       <path d="M12 20h9" />
@@ -119,14 +120,6 @@ const ICON_PATHS = {
     </>
   ),
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
-  sparkle: (
-    <>
-      <path d="M12 3.5 13.9 9l5.6 2-5.6 2-1.9 5.5L10.1 13 4.5 11l5.6-2L12 3.5Z" />
-      <path d="M19 3v3" />
-      <path d="M17.5 4.5h3" />
-    </>
-  ),
-  bolt: <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z" />,
   cart: (
     <>
       <circle cx="9" cy="20" r="1.5" />
@@ -134,6 +127,21 @@ const ICON_PATHS = {
       <path d="M2 3h3l2.6 12.2a1.5 1.5 0 0 0 1.5 1.2h8.7a1.5 1.5 0 0 0 1.5-1.2L21 7H6" />
     </>
   ),
+  bowl: (
+    <>
+      <path d="M4 11h16a8 8 0 0 1-16 0Z" />
+      <path d="M9 19h6" />
+      <path d="M9 7.5c0-1 .8-1.5.8-2.5" />
+      <path d="M14.2 7.5c0-1 .8-1.5.8-2.5" />
+    </>
+  ),
+  shield: (
+    <>
+      <path d="M12 3 5 6v6c0 4.6 3.1 7.8 7 9 3.9-1.2 7-4.4 7-9V6l-7-3Z" />
+      <path d="m9.2 12.2 2 2 3.8-4" />
+    </>
+  ),
+  minus: <path d="M5 12h14" />,
 };
 
 export function Icon({ name, size = 18, strokeWidth = 1.75, className = "" }) {
@@ -172,50 +180,169 @@ export function RichText({ text }) {
 
 export function Logo({ small = false }) {
   return (
-    <div className={`brand ${small ? "brand-small" : ""}`}>
+    <span className={`brand ${small ? "brand-small" : ""}`}>
       <span className="brand-mark" aria-hidden="true">
-        <Icon name="leaf" size={16} strokeWidth={1.9} />
+        <Icon name="leaf" size={small ? 15 : 17} strokeWidth={2} />
       </span>
-      <span className="brand-text">
-        <strong>Twiggy Genie</strong>
-        {!small && <small>Food, ordered by conversation</small>}
-      </span>
-    </div>
+      <span className="brand-text">Twiggy Genie</span>
+    </span>
   );
+}
+
+function DietMark({ vegType }) {
+  const kind = vegType === "veg" || vegType === "jain" ? "veg" : vegType === "egg" ? "egg" : "nonveg";
+  const label = kind === "veg" ? "Vegetarian" : kind === "egg" ? "Egg" : "Non-vegetarian";
+  return <span className={`diet-dot ${kind}`} role="img" aria-label={label} title={label} />;
+}
+
+function ItemTile({ vegType, small = false }) {
+  const iconName = vegType === "veg" || vegType === "jain" ? "leaf" : "bowl";
+  return (
+    <span className={`item-tile ${small ? "is-sm" : ""}`} aria-hidden="true">
+      <Icon name={iconName} size={small ? 16 : 19} strokeWidth={1.6} />
+    </span>
+  );
+}
+
+const RAW_META_LIST_RE = /^\s*(?:[-*•]|\d+\.)\s*(?:\*\*)?(?:Cuisine|Rating|ETA|Price|Open|Hours|Top dishes|Dishes|Delivery)(?:\*\*)?\s*:/im;
+const MD_LIST_LINE_RE = /^\s*(?:[-*•]|\d+\.)\s+/;
+const MD_TABLE_LINE_RE = /^\s*\|.*\|\s*$/;
+
+function sanitizeAssistantProse(text, hasResults) {
+  const raw = String(text || "");
+  if (!raw.trim()) return { text: "", missingStructured: false };
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  if (hasResults) {
+    const kept = lines
+      .map((line) => line.trim())
+      .filter((line) => line && !MD_LIST_LINE_RE.test(line) && !MD_TABLE_LINE_RE.test(line) && !/^---+$/.test(line));
+    const joined = kept.join(" ").replace(/\s+/g, " ").trim();
+    return { text: joined || "Matching options are shown below.", missingStructured: false };
+  }
+  const hasRawMetaList = RAW_META_LIST_RE.test(raw);
+  if (hasRawMetaList) {
+    const kept = lines
+      .map((line) => line.trim())
+      .filter((line) => line && !MD_LIST_LINE_RE.test(line) && !MD_TABLE_LINE_RE.test(line) && !/^---+$/.test(line));
+    return {
+      text: kept.join("\n").trim(),
+      missingStructured: true,
+    };
+  }
+  const cleaned = lines
+    .map((line) => {
+      const trimmed = line.trim();
+      if (MD_TABLE_LINE_RE.test(trimmed)) return "";
+      if (MD_LIST_LINE_RE.test(trimmed)) return trimmed.replace(MD_LIST_LINE_RE, "");
+      return trimmed;
+    })
+    .filter(Boolean)
+    .join("\n");
+  return { text: cleaned, missingStructured: false };
+}
+
+function dietTagLabel(vegType, jainFriendly) {
+  if (vegType === "jain" || (vegType === "veg" && jainFriendly)) return "jain";
+  if (vegType === "veg") return "veg";
+  if (vegType === "egg") return "egg";
+  if (vegType === "nonveg") return "non-veg";
+  return "";
+}
+
+function computeProvableChecks(cart, user) {
+  const items = cart?.items || [];
+  if (!items.length || !user) return [];
+  const checks = [];
+  const diet = String(user.diet || "any").toLowerCase();
+  if (diet === "veg" && items.every((i) => i.veg_type === "veg")) {
+    checks.push("Vegetarian");
+  } else if (diet === "jain" && items.every((i) => i.veg_type === "veg" && i.jain_friendly === true)) {
+    checks.push("Jain");
+  } else if (diet === "eggetarian" && items.every((i) => i.veg_type === "veg" || i.veg_type === "egg")) {
+    checks.push("Eggetarian");
+  }
+  const avoided = Array.isArray(user.allergens) ? user.allergens : [];
+  for (const rawA of avoided) {
+    const key = String(rawA || "").toLowerCase();
+    if (!key) continue;
+    const verifiedFree = items.every(
+      (i) => Array.isArray(i.allergens) && !i.allergens.some((x) => String(x || "").toLowerCase() === key)
+    );
+    if (verifiedFree) {
+      checks.push(`No ${(ALLERGEN_LABELS[key] || key).toLowerCase()}`);
+    }
+  }
+  const budget = Number(user.budget);
+  if (Number.isFinite(budget) && budget > 0) {
+    const total = Number(cart?.total);
+    if (Number.isFinite(total) && total <= budget) {
+      checks.push(`Under ${inr(budget)}`);
+    } else if (items.every((i) => Number.isFinite(Number(i.unit_price)) && Number(i.unit_price) <= budget)) {
+      checks.push(`Dishes ≤ ${inr(budget)}`);
+    }
+  }
+  return checks;
+}
+
+// ---------------------------------------------------------------------------
+// Formatting helpers
+// ---------------------------------------------------------------------------
+function formatClock(date) {
+  try {
+    return new Date(date).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  } catch {
+    return "";
+  }
+}
+
+function formatMs(ms) {
+  const n = Number(ms || 0);
+  if (n >= 1000) return `${(n / 1000).toFixed(2)}s`;
+  return `${Math.round(n)}ms`;
+}
+
+function formatLatency(ms) {
+  const n = Number(ms || 0);
+  if (n >= 1000) return `${(n / 1000).toFixed(2)} s`;
+  return `${Math.round(n)} ms`;
+}
+
+function formatElapsed(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function sentenceCase(value) {
+  const s = String(value || "");
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
 // ---------------------------------------------------------------------------
 // Landing page
 // ---------------------------------------------------------------------------
-const LANDING_CHIPS = [
-  "Vegan, high-protein, under ₹250",
-  "No onion, no garlic",
-  "Gluten-free thali",
-  "Comfort food under ₹200",
-];
-
-const LANDING_TRACE = [
-  { name: "parse_constraints", args: "{ diet: vegetarian, budget: ≤350, allergens: [peanut], spice: high }", ms: "142 ms" },
-  { name: "search_menu", args: '{ query: "spicy vegetarian", filters: applied }', ms: "678 ms" },
-  { name: "validate_order", args: "{ allergen_check: pass, price_check: pass }", ms: "360 ms" },
-];
+const HERO_PROMPT = "Paneer biryani, no peanut, under ₹300";
+const HERO_PREVIEW = {
+  dish: "Paneer Biryani (Special)",
+  qty: 1,
+  price: 286,
+  restaurant: "Masala Point 100",
+  eta: 21,
+  city: "Hyderabad",
+  restaurantId: "R100",
+};
+const HERO_TRACE = ["search_restaurants", "add_to_cart", "preview_order"];
+const MCP_COMMAND = [
+  "claude mcp add --transport http twiggy-genie \\",
+  "  http://127.0.0.1:8000/mcp \\",
+  '  --header "Authorization: Bearer twiggy-eval-token"',
+].join("\n");
 
 export function LandingPage({ meta, onOpenAuth }) {
   const [prompt, setPrompt] = useState("");
   const cities = meta?.cities?.length || 6;
-  const dishes = meta?.dishes || 3000;
-  const restaurants = meta?.restaurants || 120;
-  const toolCount = meta?.tools?.length || 8;
-  const tools = meta?.tools || [
-    "search_restaurants",
-    "get_menu",
-    "add_to_cart",
-    "view_cart",
-    "preview_order",
-    "place_order",
-    "track_order",
-    "cancel_order",
-  ];
+  const restaurants = meta?.restaurants ?? 120;
+  const dishes = Number(meta?.dishes ?? 3000).toLocaleString("en-IN");
+  const toolCount = Array.isArray(meta?.tools) ? meta.tools.length : 8;
 
   const tryGenie = (e) => {
     e?.preventDefault();
@@ -227,29 +354,21 @@ export function LandingPage({ meta, onOpenAuth }) {
       <header className="landing-nav">
         <div className="landing-nav-inner">
           <a className="landing-brand" href="#top" aria-label="Twiggy Genie home">
-            <span className="brand-mark" aria-hidden="true">
-              <Icon name="leaf" size={17} strokeWidth={1.8} />
-            </span>
-            <span className="landing-brand-text">
-              <strong>Twiggy Genie</strong>
-              <small>AI Food Ordering</small>
-            </span>
+            <Logo />
           </a>
           <nav className="landing-links" aria-label="Primary">
             <a href="#product">Product</a>
             <a href="#how-it-works">How it works</a>
+            <a href="#guardrails">Guardrails</a>
+            <a href="#mcp">MCP</a>
             <a href="#evals">Evals</a>
-            <a href="/docs" target="_blank" rel="noreferrer">
-              Docs
-            </a>
-            <a href="#pricing">Pricing</a>
           </nav>
           <div className="landing-actions">
             <button type="button" className="landing-signin" onClick={() => onOpenAuth?.("login")}>
               Sign in
             </button>
-            <button type="button" className="btn btn-primary landing-cta" onClick={() => onOpenAuth?.("register")}>
-              Get early access <Icon name="arrowRight" size={15} />
+            <button type="button" className="btn btn-primary landing-cta" onClick={() => onOpenAuth?.("guest")}>
+              Try Genie
             </button>
           </div>
         </div>
@@ -258,287 +377,228 @@ export function LandingPage({ meta, onOpenAuth }) {
       <main>
         <section className="hero" id="product" aria-label="Product">
           <div className="hero-copy">
-            <span className="hero-eyebrow">
-              <i aria-hidden="true" /> AI food ordering assistant
-            </span>
-            <h1 className="hero-title">
-              Order food by
-              <br />
-              just <em>saying it.</em>
-            </h1>
-            <p className="hero-lede">
-              Twiggy Genie understands your diet, allergies and budget — then orders exactly what fits, in one sentence.
-            </p>
+            <span className="eyebrow">AI FOOD ORDERING · MCP-NATIVE</span>
+            <h1 className="hero-title">Order food by just saying it.</h1>
+            <p className="hero-sub">Diet, allergies and budget — checked before you order.</p>
 
             <form className="hero-prompt" onSubmit={tryGenie}>
-              <div className="hero-prompt-row">
-                <Icon name="sparkle" size={18} className="hero-prompt-ico" />
-                <input
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="Spicy, under ₹300, no peanuts, vegetarian"
-                  aria-label="Describe what you feel like eating"
-                  maxLength={200}
-                />
-              </div>
-              <div className="hero-prompt-foot">
-                <span className="hero-prompt-hint">Type it like you&apos;d say it</span>
-                <button type="submit" className="btn btn-primary hero-try">
-                  Try Genie <Icon name="arrowRight" size={15} />
-                </button>
-              </div>
+              <button
+                type="button"
+                className="hero-mic"
+                onClick={() => onOpenAuth?.("guest", prompt.trim())}
+                aria-label="Try Genie with voice"
+                title="Try Genie with voice"
+              >
+                <Icon name="mic" size={19} />
+              </button>
+              <input
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder={HERO_PROMPT}
+                aria-label="Describe what you feel like eating"
+                maxLength={200}
+              />
+              <button type="submit" className="hero-send" aria-label="Send to Twiggy Genie" title="Try Genie">
+                <Icon name="send" size={18} />
+              </button>
             </form>
 
-            <div className="hero-meta">
-              <a className="hero-link" href="#docs">
-                Connect via MCP <Icon name="arrowRight" size={13} />
-              </a>
-              <span>No app. No endless scrolling.</span>
-              <span className="hero-meta-right">
-                <Icon name="bolt" size={13} /> {toolCount} tools · live trace
-              </span>
-            </div>
-
-            <div className="hero-chips" aria-label="Example requests">
-              {LANDING_CHIPS.map((chip) => (
-                <button key={chip} type="button" className="hero-chip" onClick={() => setPrompt(chip)}>
-                  {chip}
-                </button>
-              ))}
-            </div>
-
-            <p className="hero-trust">
-              {restaurants} restaurants · {Number(dishes).toLocaleString("en-IN")} dishes · {cities} Indian cities
+            <p className="hero-proof">
+              {restaurants} restaurants · {dishes} dishes · {cities} cities · {toolCount} MCP tools
             </p>
           </div>
 
-          <div className="hero-preview" aria-label="Product preview">
-            <div className="preview-card">
+          <div className="hero-preview">
+            <div className="preview-card" aria-label="Example order preview">
               <header className="preview-head">
                 <span className="preview-brand">
-                  <Icon name="leaf" size={15} strokeWidth={1.9} />
+                  <span className="brand-mark brand-mark-sm" aria-hidden="true">
+                    <Icon name="leaf" size={13} strokeWidth={2} />
+                  </span>
                   <strong>Twiggy Genie</strong>
                 </span>
-                <span className="preview-live">
-                  <i aria-hidden="true" /> Live preview
-                </span>
-                <span className="preview-time">today, 12:42 pm</span>
-                <span className="preview-dots" aria-hidden="true">
-                  ···
-                </span>
+                <span className="mono-label">PREVIEW</span>
               </header>
 
-              <div className="preview-body">
-                <div className="preview-user-row">
-                  <span className="preview-bubble">Spicy, under ₹350, no peanuts, vegetarian</span>
-                  <span className="preview-you">You</span>
-                </div>
+              <div className="preview-user-row">
+                <p className="preview-bubble">{HERO_PROMPT}</p>
+              </div>
 
-                <div className="preview-assistant">
-                  <span className="preview-avatar" aria-hidden="true">
-                    <Icon name="leaf" size={14} strokeWidth={1.9} />
-                  </span>
-                  <div>
-                    <div className="preview-assistant-head">
-                      <strong>Twiggy Genie</strong>
-                      <span>12:42 pm</span>
-                    </div>
-                    <p>
-                      Got it. Found 1 dish that fits all your constraints —{" "}
-                      <strong>spicy, vegetarian, peanut-free and under ₹350.</strong>
-                    </p>
-                  </div>
-                </div>
+              <div className="preview-assistant">
+                <span className="avatar-leaf" aria-hidden="true">
+                  <Icon name="leaf" size={13} strokeWidth={2} />
+                </span>
+                <p>Your order preview is ready below — confirm it or edit your cart.</p>
+              </div>
 
-                <div className="preview-trace">
-                  <div className="preview-trace-head">
-                    <span>TOOL TRACE</span>
-                    <span>MCP · 3 calls · 1.18s</span>
-                  </div>
-                  {LANDING_TRACE.map((row) => (
-                    <div key={row.name} className="preview-trace-row">
-                      <span className="preview-check" aria-hidden="true">
-                        <Icon name="check" size={10} strokeWidth={2.4} />
+              <div className="preview-trace" aria-label="Tool trace">
+                <span className="mono-label">TOOL TRACE</span>
+                <ul>
+                  {HERO_TRACE.map((name) => (
+                    <li key={name}>
+                      <span className="trace-check" aria-hidden="true">
+                        <Icon name="check" size={11} strokeWidth={2.4} />
                       </span>
-                      <div className="preview-trace-main">
-                        <code>{row.name}</code>
-                        <span>{row.args}</span>
-                      </div>
-                      <span className="preview-trace-ms">{row.ms}</span>
-                    </div>
+                      <code>{name}</code>
+                    </li>
                   ))}
-                </div>
+                </ul>
+              </div>
 
-                <div className="preview-dish">
-                  <span className="preview-match">BEST MATCH</span>
-                  <div className="preview-dish-top">
-                    <div className="preview-dish-tile" aria-hidden="true">
-                      <Icon name="leaf" size={26} strokeWidth={1.4} />
+              <div className="preview-cart">
+                <div className="preview-cart-row">
+                  <div className="preview-item">
+                    <DietMark vegType="veg" />
+                    <div>
+                      <strong>{HERO_PREVIEW.dish}</strong>
+                      <small>
+                        {HERO_PREVIEW.restaurant} · {HERO_PREVIEW.city} · {HERO_PREVIEW.eta} min
+                      </small>
                     </div>
-                    <div className="preview-dish-info">
-                      <div className="preview-dish-name">
-                        <strong>Paneer Tikka Salad</strong>
-                        <span className="preview-veg">
-                          <DietMark vegType="veg" /> Vegetarian
-                        </span>
-                      </div>
-                      <p>Charred cottage cheese, smoked spices, mint chutney · Sweet House 6</p>
-                      <div className="preview-tags">
-                        <span className="preview-tag">Spicy</span>
-                        <span className="preview-tag">
-                          <Icon name="check" size={10} /> No peanuts
-                        </span>
-                        <span className="preview-tag">
-                          <Icon name="check" size={10} /> Under ₹350
-                        </span>
-                      </div>
-                    </div>
-                    <div className="preview-dish-buy">
-                      <strong className="preview-price">₹338</strong>
-                      <span className="preview-under">under budget</span>
-                      <span className="preview-qty">
-                        <i>−</i> 1 <i>+</i>
-                      </span>
-                      <span className="preview-add">Add</span>
-                    </div>
+                  </div>
+                  <div className="preview-item-side">
+                    <span className="preview-qty">×{HERO_PREVIEW.qty}</span>
+                    <strong>{inr(HERO_PREVIEW.price)}</strong>
                   </div>
                 </div>
-
-                <div className="preview-cart">
-                  <div className="preview-cart-head">
-                    <span>CART</span>
-                    <span>1 item</span>
-                  </div>
-                  <div className="preview-cart-row">
-                    <span>Subtotal</span>
-                    <span>₹338</span>
-                  </div>
-                  <div className="preview-cart-row">
-                    <span>Delivery</span>
-                    <span>Free</span>
-                  </div>
-                  <div className="preview-cart-total">
-                    <span>Total</span>
-                    <strong>₹338</strong>
-                    <span className="preview-place">
-                      Place order <Icon name="arrowRight" size={12} />
-                    </span>
-                  </div>
-                  <p className="preview-cart-note">
-                    Arriving in 25–35 min · All constraints verified <Icon name="check" size={11} />
-                  </p>
+                <div className="preview-total">
+                  <span>Total</span>
+                  <strong>{inr(HERO_PREVIEW.price)}</strong>
                 </div>
               </div>
-            </div>
-          </div>
-        </section>
 
-        <section className="stats" id="evals" aria-label="Evaluation results">
-          <div className="stats-inner">
-            <div className="stat">
-              <strong>40/40</strong>
-              <span className="stat-label">EVAL INTENTS</span>
-              <p>Passed across diet, spice, budget &amp; allergen queries.</p>
-            </div>
-            <div className="stat">
-              <strong>0</strong>
-              <span className="stat-label">CONSTRAINT VIOLATIONS</span>
-              <p>Across allergens, budget and dietary filters in testing.</p>
-            </div>
-            <div className="stat">
-              <strong>3</strong>
-              <span className="stat-label">TOOL CALLS PER ORDER</span>
-              <p>Parse → search → validate. No guesswork.</p>
+              <button type="button" className="btn btn-primary preview-confirm" onClick={() => onOpenAuth?.("guest", HERO_PROMPT)}>
+                Confirm order
+              </button>
             </div>
           </div>
         </section>
 
         <section className="landing-section" id="how-it-works">
-          <div className="section-head">
-            <span className="section-eyebrow">HOW IT WORKS</span>
-            <h2>One sentence in. A careful order out.</h2>
-            <p>
-              Genie plans with typed tools, checks every constraint against your profile, and never places an order without your explicit
-              yes.
-            </p>
+          <div className="section-intro">
+            <span className="eyebrow">HOW IT WORKS</span>
+            <h2>From craving to confirmed order.</h2>
+            <p>Every step runs through typed tools and the same commerce checks as the API.</p>
           </div>
-          <div className="steps-grid">
-            <article className="step-card">
+          <ol className="steps-grid">
+            <li>
               <span className="step-num">01</span>
-              <h3>Say what you feel like</h3>
-              <p>Type or speak a craving — a cuisine, a dish, a budget, a spice level, or all of it at once.</p>
-            </article>
-            <article className="step-card">
+              <h3>Say it</h3>
+              <p>Type or speak a dish, cuisine, budget or spice level — in one sentence.</p>
+            </li>
+            <li>
               <span className="step-num">02</span>
-              <h3>Watch every check</h3>
-              <p>
-                Restaurant hours, diet, allergens, ETA and price are verified live. The tool trace shows each call and its timing.
-              </p>
-            </article>
-            <article className="step-card">
+              <h3>Code checks</h3>
+              <p>Diet, allergens and budget are checked against live menus, hours and ETAs.</p>
+            </li>
+            <li>
               <span className="step-num">03</span>
-              <h3>Confirm, then track</h3>
-              <p>
-                The preview locks prices with a five-minute countdown. After you place the order, a live timeline follows it along.
-              </p>
-            </article>
-          </div>
+              <h3>You confirm</h3>
+              <p>A single-use preview locks the items, total and ETA for five minutes. Nothing is ordered until you say yes.</p>
+            </li>
+            <li>
+              <span className="step-num">04</span>
+              <h3>It orders</h3>
+              <p>Genie places the order and tracks it from placed to delivered.</p>
+            </li>
+          </ol>
         </section>
 
-        <section className="landing-section landing-docs" id="docs">
-          <div className="docs-copy">
-            <span className="section-eyebrow">DEVELOPERS</span>
-            <h2>Built on MCP and typed tool calls.</h2>
+        <section className="landing-section" id="guardrails">
+          <div className="section-intro">
+            <span className="eyebrow">GUARDRAILS</span>
+            <h2>Checks that run on every order.</h2>
+            <p>Not prompt suggestions — deterministic rules in the commerce core.</p>
+          </div>
+          <ul className="guardrail-list">
+            <li>
+              <span className="mono-label">01</span>
+              <div>
+                <h3>Unsafe dishes are blocked</h3>
+                <p>Anything that conflicts with your diet or allergens can&apos;t be added to the cart.</p>
+              </div>
+            </li>
+            <li>
+              <span className="mono-label">02</span>
+              <div>
+                <h3>Closed restaurants are blocked</h3>
+                <p>Only open restaurants can be searched, previewed or ordered from.</p>
+              </div>
+            </li>
+            <li>
+              <span className="mono-label">03</span>
+              <div>
+                <h3>Above ₹2,000 needs a second confirmation</h3>
+                <p>High-value carts require an explicit extra yes before an order is placed.</p>
+              </div>
+            </li>
+            <li>
+              <span className="mono-label">04</span>
+              <div>
+                <h3>Confirmations expire in 5 minutes</h3>
+                <p>Every preview is single-use and expires after five minutes.</p>
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <section className="landing-section landing-mcp" id="mcp">
+          <div className="mcp-copy">
+            <span className="eyebrow">MCP</span>
+            <h2>Bring your own agent.</h2>
             <p>
-              Every action goes through a small, auditable tool surface. The same tools power the chat app and the MCP endpoint at{" "}
-              <code>{meta?.mcp_endpoint || "/mcp"}</code>.
+              The same {toolCount} tools power the app and the Streamable HTTP MCP endpoint at{" "}
+              <code>{meta?.mcp_endpoint || "/mcp"}</code> — restaurants, menus, cart, preview, orders and tracking.
             </p>
-            <div className="docs-actions">
-              <a className="btn btn-secondary" href="/docs" target="_blank" rel="noreferrer">
-                Read the API docs <Icon name="arrowRight" size={15} />
+            <pre className="code-block" aria-label="Claude MCP setup command">
+              <code>{MCP_COMMAND}</code>
+            </pre>
+            <p className="mcp-note">
+              Full API reference at{" "}
+              <a href="/docs" target="_blank" rel="noreferrer">
+                /docs
               </a>
-              <span className="docs-engine">engine · {meta?.engine || "local"}</span>
-            </div>
-          </div>
-          <pre className="docs-tools" aria-label="Available tools">
-            {tools.join("\n")}
-          </pre>
-        </section>
-
-        <section className="landing-section landing-pricing" id="pricing">
-          <div>
-            <span className="section-eyebrow">PRICING</span>
-            <h2>Free to try. Nothing to install.</h2>
-            <p>
-              Open the app, describe what you&apos;re craving, and confirm only when the preview looks right. Orders run against a simulated
-              catalogue with real guardrails.
+              .
             </p>
           </div>
-          <div className="pricing-actions">
-            <button type="button" className="btn btn-primary" onClick={() => onOpenAuth?.("guest")}>
-              Get started <Icon name="arrowRight" size={15} />
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={() => onOpenAuth?.("login")}>
-              Sign in
-            </button>
+          <div className="evals-card" id="evals">
+            <span className="eyebrow">EVALS</span>
+            <div className="evals-score">
+              <strong>40/40</strong>
+              <span>intents passed</span>
+            </div>
+            <p className="evals-lede">End-to-end runs over real SSE across diet, spice, budget and allergen scenarios.</p>
+            <ul className="evals-list">
+              <li>
+                <strong>0</strong> constraint violations
+              </li>
+              <li>
+                <strong>52</strong> unit &amp; integration tests
+              </li>
+              <li>
+                <strong>{toolCount}</strong> typed tools shared with MCP
+              </li>
+            </ul>
+            <p className="evals-note">
+              Latest run in <code>evals/report.json</code>.
+            </p>
           </div>
         </section>
       </main>
 
       <footer className="landing-footer">
         <div className="landing-footer-inner">
-          <Logo />
-          <div className="footer-links">
-            <a href="#product">Product</a>
+          <Logo small />
+          <nav className="footer-links" aria-label="Footer">
             <a href="#how-it-works">How it works</a>
+            <a href="#guardrails">Guardrails</a>
+            <a href="#mcp">MCP</a>
             <a href="#evals">Evals</a>
             <a href="/docs" target="_blank" rel="noreferrer">
               API docs
             </a>
-          </div>
-          <span className="footer-note">
-            AI food ordering · {cities} cities
-          </span>
+          </nav>
+          <span className="footer-note">AI food ordering · {cities} cities</span>
         </div>
       </footer>
     </div>
@@ -546,7 +606,7 @@ export function LandingPage({ meta, onOpenAuth }) {
 }
 
 // ---------------------------------------------------------------------------
-// Auth screen — centred card on paper background
+// Auth screen
 // ---------------------------------------------------------------------------
 export function AuthScreen({ meta, onAuthed, initialMode = "guest", initialPrompt = "", onBack }) {
   const [mode, setMode] = useState(initialMode);
@@ -595,19 +655,22 @@ export function AuthScreen({ meta, onAuthed, initialMode = "guest", initialPromp
 
   return (
     <div className="auth-page">
-      {onBack && (
-        <button type="button" className="auth-back" onClick={onBack}>
-          <Icon name="arrowLeft" size={15} /> Back to home
-        </button>
-      )}
       <div className="auth-wrap">
+        <div className="auth-top">
+          {onBack && (
+            <button type="button" className="auth-back" onClick={onBack}>
+              <Icon name="arrowLeft" size={15} /> Back to home
+            </button>
+          )}
+        </div>
+
         <div className="auth-brand">
           <Logo />
           <p>Profile-aware food ordering for six Indian cities.</p>
         </div>
 
         <form className="auth-card" onSubmit={submit}>
-          <h1>{mode === "guest" ? "What are you craving?" : mode === "login" ? "Welcome back" : "Create your account"}</h1>
+          <h1 className="auth-title">{mode === "guest" ? "What are you craving?" : mode === "login" ? "Welcome back" : "Create your account"}</h1>
           <p className="auth-lede">
             Tell Genie what you feel like. It checks your diet, allergens and budget, then shows a preview before anything is ordered.
           </p>
@@ -618,7 +681,7 @@ export function AuthScreen({ meta, onAuthed, initialMode = "guest", initialPromp
             </div>
           )}
 
-          <div className="auth-tabs" role="tablist">
+          <div className="auth-tabs" role="tablist" aria-label="Account type">
             {[
               ["guest", "Guest"],
               ["login", "Log in"],
@@ -702,7 +765,11 @@ export function AuthScreen({ meta, onAuthed, initialMode = "guest", initialPromp
             </div>
           )}
 
-          {error && <div className="form-error">{error}</div>}
+          {error && (
+            <div className="form-error" role="alert">
+              {error}
+            </div>
+          )}
 
           <button className="btn btn-primary btn-block" type="submit" disabled={loading}>
             {loading ? "Please wait…" : mode === "guest" ? "Continue as guest" : mode === "login" ? "Log in" : "Create account"}
@@ -727,84 +794,323 @@ export function AuthScreen({ meta, onAuthed, initialMode = "guest", initialPromp
 }
 
 // ---------------------------------------------------------------------------
-// Chat message
+// Structured results — restaurant cards built from tool results
 // ---------------------------------------------------------------------------
-function formatClock(date) {
-  try {
-    return new Date(date).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
-  } catch {
-    return "";
-  }
+const INITIAL_CARD_LIMIT = 5;
+
+const MENU_FILTER_KEYS = ["query", "category", "diet", "allergens", "max_price", "veg_only", "jain_only", "safe_only"];
+
+function hasEffectiveFilters(args) {
+  if (!args || typeof args !== "object") return false;
+  return MENU_FILTER_KEYS.some((key) => {
+    const value = args[key];
+    if (value === undefined || value === null || value === "" || value === false) return false;
+    if (Array.isArray(value)) return value.length > 0;
+    return true;
+  });
 }
 
-export function MessageBubble({ message, onConfirm, onDecline }) {
-  const isUser = message.role === "user";
-  const waiting = message.streaming && !message.text;
-  const [stamp] = useState(() => formatClock(new Date()));
+function buildResultsModel(trace) {
+  const items = Array.isArray(trace) ? trace : [];
+  const menus = {};
+  const menuCalls = [];
+  let lastSearch = null;
+  for (const t of items) {
+    if (!t || t.running || t.ok === false || !t.result) continue;
+    if (t.name === "get_menu" && t.result.restaurant?.id) {
+      menus[t.result.restaurant.id] = t.result;
+      menuCalls.push(t);
+    }
+    if (t.name === "search_restaurants" && Array.isArray(t.result.restaurants)) {
+      lastSearch = t;
+    }
+  }
+  const restaurants = [];
+  const seen = new Set();
+  const add = (r) => {
+    if (!r || !r.id || seen.has(r.id)) return;
+    seen.add(r.id);
+    const menuRest = menus[r.id]?.restaurant || {};
+    restaurants.push({
+      ...menuRest,
+      ...r,
+      eta_minutes: r.eta_minutes ?? menuRest.eta_minutes,
+      is_open: r.is_open ?? menuRest.is_open,
+    });
+  };
+  if (lastSearch) {
+    for (const r of lastSearch.result.restaurants) add(r);
+  }
+  for (const menu of Object.values(menus)) {
+    add(menu.restaurant);
+  }
+  // The filter line is shown only when we can prove the applied filters from
+  // real tool arguments: a search call, or a single filtered get_menu call.
+  let filterArgs = null;
+  if (lastSearch) {
+    filterArgs = lastSearch.arguments || {};
+  } else if (menuCalls.length === 1 && hasEffectiveFilters(menuCalls[0].arguments)) {
+    filterArgs = menuCalls[0].arguments;
+  }
+  return {
+    restaurants,
+    menus,
+    args: filterArgs,
+    filterArgs,
+    city: lastSearch?.result?.city || "",
+  };
+}
 
-  if (isUser) {
-    return (
-      <div className="msg msg-user">
-        <div className="msg-bubble">
-          <RichText text={message.text} />
-        </div>
-        <time className="msg-time">{stamp}</time>
-      </div>
-    );
+function traceHasResults(trace) {
+  return (trace || []).some((t) => {
+    if (!t || t.running || t.ok === false || !t.result) return false;
+    if (t.name === "search_restaurants") return Array.isArray(t.result.restaurants) && t.result.restaurants.length > 0;
+    if (t.name === "get_menu") return Boolean(t.result.restaurant?.id);
+    return false;
+  });
+}
+
+function sortMenuDishes(dishes, closed) {
+  return [...dishes].sort((a, b) => {
+    if (!closed) {
+      const sa = a.safe_for_user === false ? 1 : 0;
+      const sb = b.safe_for_user === false ? 1 : 0;
+      if (sa !== sb) return sa - sb;
+    }
+    const ra = Number(a.rating || 0);
+    const rb = Number(b.rating || 0);
+    if (rb !== ra) return rb - ra;
+    const ea = Number(a.eta_minutes ?? 999);
+    const eb = Number(b.eta_minutes ?? 999);
+    if (ea !== eb) return ea - eb;
+    return Number(a.price || 0) - Number(b.price || 0);
+  });
+}
+
+function pickDishes(restaurant, menu, closed) {
+  let source = [];
+  if (menu && Array.isArray(menu.dishes) && menu.dishes.length > 0) {
+    source = sortMenuDishes(menu.dishes, closed).map((d) => ({
+      ...d,
+      id: d.id || d.dish_id,
+      dish_id: d.dish_id || d.id,
+    }));
+  } else if (Array.isArray(restaurant.top_dishes)) {
+    source = restaurant.top_dishes.map((d) => ({
+      ...d,
+      id: d.dish_id || d.id,
+      dish_id: d.dish_id || d.id,
+    }));
+  }
+  const seen = new Set();
+  const out = [];
+  for (const d of source) {
+    const key = String(d.id || d.name || "").toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(d);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+// Provable filter summary built from real tool arguments + the saved profile.
+function safetyFilters(args, user) {
+  if (!args) return [];
+  const parts = [];
+  const pd = String(user?.diet || "any").toLowerCase();
+  const ad = String(args?.diet || "any").toLowerCase();
+  let eff = "any";
+  if (pd === "jain" || ad === "jain") eff = "jain";
+  else if (pd === "veg" || ad === "veg") eff = "veg";
+  else if (pd === "eggetarian" || ad === "eggetarian") eff = "eggetarian";
+  const dietLabel = { veg: "vegetarian", jain: "jain", eggetarian: "eggetarian" }[eff];
+  if (dietLabel) parts.push(dietLabel);
+
+  const allergens = [];
+  for (const a of [...(user?.allergens || []), ...(args?.allergens || [])]) {
+    const key = String(a || "").toLowerCase();
+    if (key && !allergens.includes(key)) allergens.push(key);
+  }
+  for (const a of allergens) parts.push(`no ${(ALLERGEN_LABELS[a] || a).toLowerCase()}`);
+
+  const budget = args?.max_price;
+  if (budget !== undefined && budget !== null && budget !== "" && Number.isFinite(Number(budget))) {
+    parts.push(`under ${inr(Number(budget))}`);
+  }
+  return parts;
+}
+
+function DishRow({ dish: d, restEta, closed, cartItems, user, busy, onAddDish, onChangeQty }) {
+  const dishId = d.id || d.dish_id;
+  const cartItem = cartItems.find((i) => i.dish_id === dishId);
+  const reasons = Array.isArray(d.unsafe_reasons) ? d.unsafe_reasons.filter(Boolean) : [];
+  const unsafe = d.safe_for_user === false || reasons.length > 0;
+  const blocked = closed || unsafe;
+  const reasonText = closed
+    ? "Restaurant is closed"
+    : reasons.length
+      ? sentenceCase(reasons.slice(0, 2).join(" · "))
+      : "Not safe for your profile";
+  const rating = Number(d.rating);
+  const rawEta = d.eta_minutes ?? restEta;
+  const eta = rawEta !== undefined && rawEta !== null && Number.isFinite(Number(rawEta)) ? Math.round(Number(rawEta)) : null;
+  const allergens = Array.isArray(d.allergens) ? d.allergens : null;
+  const quantity = cartItem ? cartItem.quantity ?? cartItem.qty ?? 1 : 0;
+
+  const metaParts = [];
+  if (d.price !== undefined && d.price !== null && Number.isFinite(Number(d.price))) metaParts.push(inr(d.price));
+  if (Number.isFinite(rating) && rating > 0) metaParts.push(`${rating.toFixed(1)}\u00A0rating`);
+  if (eta !== null) metaParts.push(`${eta}\u00A0min`);
+
+  const dietTag = dietTagLabel(d.veg_type, d.jain_friendly);
+  const freeTags = [];
+  if (allergens && !unsafe) {
+    const presentSet = new Set(allergens.map((a) => String(a || "").toLowerCase()));
+    for (const rawA of user?.allergens || []) {
+      const key = String(rawA || "").toLowerCase();
+      if (key && !presentSet.has(key)) {
+        freeTags.push(`${(ALLERGEN_LABELS[key] || key).toLowerCase()}-free`);
+      }
+    }
   }
 
   return (
-    <div className="msg msg-assistant">
-      <div className="msg-body">
-        {waiting ? (
-          <span className="typing" aria-label="Genie is thinking">
-            <i />
-            <i />
-            <i />
-          </span>
-        ) : (
-          <div className="msg-text">
-            <RichText text={message.text} />
-            {message.streaming && <span className="caret" />}
+    <li className={`dish-row ${blocked ? "is-blocked" : ""}`}>
+      <ItemTile vegType={d.veg_type} />
+      <div className="dish-main">
+        <div className="dish-title">
+          {d.veg_type && <DietMark vegType={d.veg_type} />}
+          <span className="dish-name">{d.name}</span>
+        </div>
+        {metaParts.length > 0 && <p className="dish-meta">{metaParts.join(" · ")}</p>}
+        {(dietTag || freeTags.length > 0 || (allergens && allergens.length > 0)) && (
+          <div className="dish-tags">
+            {dietTag && <span className={`dish-tag ${d.veg_type === "veg" || d.veg_type === "jain" ? "tag-safe" : ""}`}>{dietTag}</span>}
+            {freeTags.map((tag) => (
+              <span key={tag} className="dish-tag tag-safe">
+                {tag}
+              </span>
+            ))}
+            {(allergens || []).map((a) => (
+              <span key={a} className="dish-tag tag-allergen" title={`Contains ${(ALLERGEN_LABELS[a] || a).toLowerCase()}`}>
+                {(ALLERGEN_LABELS[a] || a).toLowerCase()}
+              </span>
+            ))}
           </div>
         )}
+        {blocked && !cartItem && <p className="dish-reason">{reasonText}</p>}
       </div>
-      {(message.trace || []).length > 0 && <ToolTracePanel trace={message.trace} busy={message.streaming} />}
-      {message.error && <div className="msg-error">{message.error}</div>}
-      {message.status && <div className="msg-status">{message.status}</div>}
-      {!message.streaming && message.engine && (() => {
-        const toolCount = (message.trace || []).length || message.steps || 0;
-        return (
-          <div className="msg-meta">
-            <span className="meta-pill">{ENGINE_LABELS[message.engine] || "Local planner"}</span>
-            {toolCount > 0 && (
-              <span>
-                {toolCount} tool step{toolCount === 1 ? "" : "s"}
-              </span>
-            )}
-            {typeof message.t_first_token_ms === "number" && <span>first token {Math.round(message.t_first_token_ms)} ms</span>}
-            {typeof message.t_total_ms === "number" && <span>total {Math.round(message.t_total_ms)} ms</span>}
-            <time className="msg-time">{stamp}</time>
+      <div className="dish-action">
+        {cartItem ? (
+          <div className="stepper" role="group" aria-label={`Quantity for ${d.name}`}>
+            <button type="button" aria-label={`Remove one ${d.name}`} onClick={() => onChangeQty(cartItem, -1)} disabled={busy}>
+              <Icon name="minus" size={14} strokeWidth={2} />
+            </button>
+            <span aria-live="polite">{quantity}</span>
+            <button type="button" aria-label={`Add one ${d.name}`} onClick={() => onChangeQty(cartItem, 1)} disabled={busy}>
+              <Icon name="plus" size={14} strokeWidth={2} />
+            </button>
           </div>
-        );
-      })()}
-      {!message.streaming && !message.engine && <time className="msg-time">{stamp}</time>}
-      {!message.streaming && message.showConfirmActions && (
-        <div className="bubble-actions">
-          <button className="btn btn-primary btn-sm" onClick={onConfirm}>
-            Confirm order
+        ) : (
+          <button
+            type="button"
+            className="btn-add"
+            onClick={() => onAddDish(d)}
+            disabled={blocked || busy || !dishId}
+            title={blocked ? reasonText : `Add ${d.name} to cart`}
+            aria-label={blocked ? `${d.name} can't be added: ${reasonText}` : `Add ${d.name} to cart`}
+          >
+            <span>Add</span>
+            <Icon name="plus" size={13} strokeWidth={2.2} />
           </button>
-          <button className="btn btn-ghost btn-sm" onClick={onDecline}>
-            Not yet
-          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function RestaurantCard({ restaurant: r, dishes, closed, cartItems, user, busy, onAddDish, onChangeQty }) {
+  const rating = Number(r.rating);
+  const eta = Number(r.eta_minutes);
+  const meta = [];
+  if (r.cuisine) meta.push(r.cuisine);
+  if (Number.isFinite(rating) && rating > 0) meta.push(rating.toFixed(1));
+  if (r.eta_minutes !== undefined && r.eta_minutes !== null && Number.isFinite(eta)) meta.push(`${Math.round(eta)} min`);
+
+  return (
+    <article className={`rest-card ${closed ? "is-closed" : ""}`}>
+      <header className="rest-head">
+        <div className="rest-title-row">
+          <h3 className="rest-name">{r.name}</h3>
+          <span className={`badge ${closed ? "badge-closed" : "badge-open"}`}>{closed ? "Closed" : "Open"}</span>
         </div>
+        {meta.length > 0 && <p className="rest-meta">{meta.join(" · ")}</p>}
+      </header>
+      {dishes.length > 0 ? (
+        <ul className="dish-list">
+          {dishes.map((d) => (
+            <DishRow
+              key={d.id || d.name}
+              dish={d}
+              restEta={r.eta_minutes}
+              closed={closed}
+              cartItems={cartItems}
+              user={user}
+              busy={busy}
+              onAddDish={onAddDish}
+              onChangeQty={onChangeQty}
+            />
+          ))}
+        </ul>
+      ) : (
+        <p className="rest-empty">No dishes to show here right now.</p>
+      )}
+    </article>
+  );
+}
+
+export function StructuredResults({ trace, cart, busy, user, onAddDish, onChangeQty }) {
+  const model = useMemo(() => buildResultsModel(trace), [trace]);
+  if (model.restaurants.length === 0) return null;
+
+  const shown = model.restaurants.slice(0, INITIAL_CARD_LIMIT);
+  const filters = safetyFilters(model.filterArgs, user);
+  const cartItems = cart?.items || [];
+
+  return (
+    <div className="results">
+      <div className="rest-list">
+        {shown.map((r) => {
+          const menu = model.menus[r.id];
+          const closed = r.is_open === false || menu?.restaurant?.is_open === false;
+          const dishes = pickDishes(r, menu, closed);
+          return (
+            <RestaurantCard
+              key={r.id}
+              restaurant={r}
+              dishes={dishes}
+              closed={closed}
+              cartItems={cartItems}
+              user={user}
+              busy={busy}
+              onAddDish={onAddDish}
+              onChangeQty={onChangeQty}
+            />
+          );
+        })}
+      </div>
+      {filters.length > 0 && (
+        <p className="results-safety">
+          <strong>Filtered for:</strong> {filters.join(" · ")}
+        </p>
       )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Tool trace — terminal log
+// Tool trace — collapsed chip + rail panel
 // ---------------------------------------------------------------------------
 function compactArgs(args) {
   if (!args || typeof args !== "object") return "";
@@ -812,575 +1118,400 @@ function compactArgs(args) {
   for (const [key, value] of Object.entries(args)) {
     if (value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0)) continue;
     const text = Array.isArray(value) ? value.join(",") : typeof value === "object" ? JSON.stringify(value) : String(value);
-    parts.push(`${key}=${text.length > 22 ? `${text.slice(0, 21)}…` : text}`);
-    if (parts.length >= 2) break;
+    parts.push(`${key}=${text.length > 28 ? `${text.slice(0, 27)}…` : text}`);
+    if (parts.length >= 3) break;
   }
   return parts.join(" ");
 }
 
-function formatMs(ms) {
-  const n = Number(ms || 0);
-  if (n >= 1000) return `${(n / 1000).toFixed(2)}s`;
-  return `${Math.round(n)}ms`;
+function TraceMark({ item }) {
+  const state = item.running ? "running" : item.ok === false ? "fail" : "ok";
+  return (
+    <span className={`trace-mark trace-mark-${state}`} aria-hidden="true">
+      {state === "running" ? <span className="mini-spinner" /> : <Icon name={state === "fail" ? "close" : "check"} size={11} strokeWidth={2.4} />}
+    </span>
+  );
 }
 
-export function ToolTracePanel({ trace, busy }) {
+export function TraceChip({ trace }) {
   const items = trace || [];
-  const [listOpen, setListOpen] = useState(false);
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const trackRef = useRef(null);
-  const totalMs = items.reduce((sum, t) => sum + (Number(t.duration_ms) || 0), 0);
-  const live = Boolean(busy) || items.some((t) => t.running);
-
-  useEffect(() => {
-    if (activeIdx >= items.length && items.length > 0) {
-      setActiveIdx(items.length - 1);
-    }
-  }, [items.length, activeIdx]);
-
+  const [open, setOpen] = useState(false);
   if (items.length === 0) return null;
 
-  const goTo = (idx) => {
-    if (!items.length) return;
-    const next = items.length >= 3 ? (idx + items.length) % items.length : Math.max(0, Math.min(items.length - 1, idx));
-    setActiveIdx(next);
-    const track = trackRef.current;
-    const slide = track?.children?.[next];
-    if (slide && track) {
-      track.scrollTo({ left: slide.offsetLeft - track.offsetLeft, behavior: "smooth" });
-    }
-  };
-
-  const openToolDetail = (idx) => {
-    setDetailOpen(true);
-    setActiveIdx(idx);
-    requestAnimationFrame(() => {
-      const track = trackRef.current;
-      const slide = track?.children?.[idx];
-      if (slide && track) {
-        track.scrollTo({ left: slide.offsetLeft - track.offsetLeft, behavior: "auto" });
-      }
-    });
-  };
-
-  const onTrackScroll = () => {
-    const track = trackRef.current;
-    if (!track || !track.clientWidth) return;
-    const idx = Math.round(track.scrollLeft / track.clientWidth);
-    if (idx !== activeIdx && idx >= 0 && idx < items.length) setActiveIdx(idx);
-  };
+  const running = items.some((t) => t.running);
+  const failed = items.some((t) => !t.running && t.ok === false);
+  const totalMs = items.reduce((sum, t) => sum + (typeof t.duration_ms === "number" ? t.duration_ms : 0), 0);
+  const count = items.length;
+  const label = `${count} ${count === 1 ? "tool" : "tools"} · ${running ? "…" : `${(totalMs / 1000).toFixed(2)}s`}`;
 
   return (
-    <section className={`trace-card ${listOpen ? "open" : ""}`} aria-label="Tool trace">
+    <div className={`trace-chip-wrap ${open ? "open" : ""}`}>
       <button
         type="button"
-        className="trace-toggle"
-        onClick={() => {
-          setListOpen((v) => {
-            if (v) setDetailOpen(false);
-            return !v;
-          });
-        }}
-        aria-expanded={listOpen}
+        className="trace-chip"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label={`${label}. ${open ? "Hide" : "Show"} tool details`}
       >
-        <span className="trace-toggle-left">
-          <span className="trace-prompt-icon" aria-hidden="true">&gt;_</span>
-          <span className="trace-title">tool trace</span>
-          <span className="trace-meta">
-            {live && <i className="live-dot" />}
-            {items.length} step{items.length === 1 ? "" : "s"}
-            {totalMs > 0 ? ` · ${(totalMs / 1000).toFixed(2)}s` : ""}
-          </span>
+        <span className={`trace-mark trace-mark-${running ? "running" : failed ? "fail" : "ok"}`} aria-hidden="true">
+          {running ? <span className="mini-spinner" /> : <Icon name={failed ? "close" : "check"} size={10} strokeWidth={2.5} />}
         </span>
-        <span className="trace-toggle-right">
-          <span className="trace-hint">{listOpen ? "Hide" : "Show tools"}</span>
-          <Icon name="chevronDown" size={14} className={`trace-chev ${listOpen ? "up" : ""}`} />
+        <span>{label}</span>
+        <Icon name={open ? "chevronUp" : "chevronDown"} size={13} />
+      </button>
+      {open && (
+        <ul className="trace-detail">
+          {items.map((t) => (
+            <li key={t.id} className="trace-detail-row" title={t.error || undefined}>
+              <TraceMark item={t} />
+              <code>{t.name}</code>
+              <span className={`trace-ok trace-ok-${t.running ? "running" : t.ok === false ? "fail" : "ok"}`}>
+                {t.running ? "running" : t.ok === false ? "failed" : "ok"}
+              </span>
+              <span className="trace-ms">{t.running ? "…" : formatMs(t.duration_ms)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function TraceExpandableRow({ item: t }) {
+  const [expanded, setExpanded] = useState(false);
+  const args = compactArgs(t.arguments);
+  const hasDetail = Boolean(t.summary || t.error || args || t.result?.message);
+  const statusText = t.running ? "running" : t.ok === false ? "failed" : "ok";
+
+  return (
+    <li className="trace-row-card">
+      <button
+        type="button"
+        className="trace-row-btn"
+        onClick={() => hasDetail && setExpanded((v) => !v)}
+        aria-expanded={hasDetail ? expanded : undefined}
+        disabled={!hasDetail}
+      >
+        <TraceMark item={t} />
+        <span className="trace-row-main">
+          <code>{t.name}</code>
+          <span className={`trace-ok trace-ok-${statusText}`}>{statusText}</span>
+        </span>
+        <span className="trace-row-side">
+          <span className="trace-ms">{t.running ? "…" : formatMs(t.duration_ms)}</span>
+          {hasDetail && <Icon name={expanded ? "chevronUp" : "chevronDown"} size={13} />}
         </span>
       </button>
-
-      {listOpen && (
-        <div className="trace-compact">
-          {items.map((t, idx) => {
-            const state = t.running ? "running" : t.ok ? "ok" : "fail";
-            const selected = detailOpen && activeIdx === idx;
-            return (
-              <button
-                key={t.id || `${t.name}-${t.step}-${idx}`}
-                type="button"
-                className={`trace-compact-row trace-compact-btn ${state} ${selected ? "selected" : ""}`}
-                onClick={() => (selected ? setDetailOpen(false) : openToolDetail(idx))}
-                aria-expanded={selected}
-              >
-                <code className="trace-compact-cmd">
-                  &gt; {t.name}({compactArgs(t.arguments)})
-                </code>
-                <span className="trace-compact-status">
-                  {t.running ? "…" : t.ok ? "✓" : "✕"}
-                </span>
-              </button>
-            );
-          })}
+      {expanded && hasDetail && (
+        <div className="trace-row-body">
+          {(t.summary || t.result?.message) && <p className="trace-summary">{t.summary || t.result?.message}</p>}
+          {t.error && <p className="trace-error-text">{t.error}</p>}
+          {args && <code className="trace-args">{args}</code>}
         </div>
       )}
-
-      {listOpen && detailOpen && (
-        <div className="trace-carousel" role="region" aria-roledescription="carousel" aria-label="Tool call details">
-          <div className="trace-carousel-bar">
-            <span className="trace-slide-count">
-              Tool {activeIdx + 1} of {items.length}
-            </span>
-            <div className="trace-carousel-controls">
-              <button
-                type="button"
-                className="trace-nav-btn"
-                onClick={() => goTo(activeIdx - 1)}
-                disabled={items.length < 3 && activeIdx === 0}
-                aria-label="Previous tool"
-              >
-                ‹
-              </button>
-              <button
-                type="button"
-                className="trace-nav-btn"
-                onClick={() => goTo(activeIdx + 1)}
-                disabled={items.length < 3 && activeIdx === items.length - 1}
-                aria-label="Next tool"
-              >
-                ›
-              </button>
-              <button
-                type="button"
-                className="trace-nav-btn"
-                onClick={() => setDetailOpen(false)}
-                aria-label="Close tool details"
-                title="Close details"
-              >
-                ×
-              </button>
-            </div>
-          </div>
-
-          <div
-            ref={trackRef}
-            className="trace-carousel-track"
-            tabIndex={0}
-            role="group"
-            aria-label="Tool slides"
-            onScroll={onTrackScroll}
-          >
-            {items.map((t, idx) => {
-              const state = t.running ? "running" : t.ok ? "ok" : "fail";
-              return (
-                <article
-                  key={t.id || `${t.name}-${t.step}-${idx}`}
-                  className={`trace-slide ${state}`}
-                  role="group"
-                  aria-roledescription="slide"
-                  aria-label={`${idx + 1} of ${items.length}`}
-                >
-                  <header className="trace-slide-head">
-                    <div className="trace-slide-title">
-                      <span className={`trace-dot ${state}`} />
-                      <code>{t.name}</code>
-                    </div>
-                    <div className="trace-slide-badges">
-                      <span className={`trace-badge ${state}`}>
-                        {t.running ? "Running" : t.ok ? "✓ OK" : `✕ ${t.error || "Failed"}`}
-                      </span>
-                      <span className="trace-time">{t.running ? "…" : formatMs(t.duration_ms)}</span>
-                    </div>
-                  </header>
-
-                  {!t.running && t.summary && (
-                    <div className="trace-slide-section">
-                      <span className="trace-label">Result</span>
-                      <p className="trace-summary-box">{t.summary}</p>
-                    </div>
-                  )}
-
-                  <div className="trace-slide-section">
-                    <span className="trace-label">Arguments</span>
-                    <pre className="trace-json">
-                      {t.arguments && Object.keys(t.arguments).length > 0
-                        ? JSON.stringify(t.arguments, null, 2)
-                        : "{}"}
-                    </pre>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-
-          <p className="sr-only" role="status" aria-live="polite">
-            Showing tool {activeIdx + 1} of {items.length}: {items[activeIdx]?.name}
-          </p>
-
-          {items.length > 1 && (
-            <nav className="trace-markers" aria-label="Choose a tool slide">
-              {items.map((t, idx) => (
-                <button
-                  key={t.id || idx}
-                  type="button"
-                  className="trace-marker-dot"
-                  aria-label={`Go to tool ${idx + 1}: ${t.name}`}
-                  aria-current={idx === activeIdx ? "true" : "false"}
-                  onClick={() => goTo(idx)}
-                />
-              ))}
-            </nav>
-          )}
-        </div>
-      )}
-    </section>
+    </li>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Results — restaurant cards and dishes built from tool results
-// ---------------------------------------------------------------------------
-const PRICE_BANDS = { 1: "₹", 2: "₹₹", 3: "₹₹₹", 4: "₹₹₹₹" };
-const DIET_SHORT = { veg: "Vegetarian", jain: "Jain", nonveg: "Non-veg" };
-
-function initials(name) {
-  const words = String(name || "?").split(/\s+/).filter((w) => w && !/^\d+$/.test(w));
-  if (!words.length) return "?";
-  return words
-    .slice(0, 2)
-    .map((w) => w[0].toUpperCase())
-    .join("");
-}
-
-function DietMark({ vegType }) {
-  const isVeg = vegType === "veg" || vegType === "jain";
-  const label = isVeg ? "Vegetarian" : "Non-vegetarian";
+export function TracePanel({ trace, message }) {
+  const items = trace && trace.length ? trace : message?.trace || [];
+  const meta = message && !message.streaming ? message : null;
   return (
-    <span className={`diet-mark ${isVeg ? "veg" : "nonveg"}`} title={label} role="img" aria-label={label}>
-      <i />
-    </span>
-  );
-}
-
-function SpiceDots({ level }) {
-  if (typeof level !== "number") return null;
-  const n = Math.max(0, Math.min(5, Math.round(level)));
-  return (
-    <span className="spice" title={`Spice level ${n} of 5`} role="img" aria-label={`Spice level ${n} of 5`}>
-      {[1, 2, 3, 4, 5].map((i) => (
-        <i key={i} className={i <= n ? "on" : ""} />
-      ))}
-    </span>
-  );
-}
-
-export function ResultsPanel({ trace, cart, busy, onAddDish, onChangeQty, user }) {
-  const [filter, setFilter] = useState("all");
-  const model = useMemo(() => {
-    const items = Array.isArray(trace) ? trace : [];
-    const menus = {};
-    let lastSearch = null;
-    items.forEach((t) => {
-      if (t.running || !t.ok || !t.result) return;
-      if (t.name === "search_restaurants" && Array.isArray(t.result.restaurants) && t.result.restaurants.length > 0) {
-        lastSearch = t;
-      }
-      if (t.name === "get_menu" && t.result.restaurant && t.result.restaurant.id) {
-        menus[t.result.restaurant.id] = t.result;
-      }
-    });
-    let restaurants = lastSearch ? [...lastSearch.result.restaurants] : [];
-    Object.values(menus).forEach((m) => {
-      const r = m.restaurant;
-      if (r && !restaurants.some((x) => x.id === r.id)) restaurants.push(r);
-    });
-    const seen = new Set();
-    restaurants = restaurants.filter((r) => r && r.id && !seen.has(r.id) && seen.add(r.id));
-    return {
-      restaurants,
-      menus,
-      args: lastSearch?.arguments || {},
-      city: lastSearch?.result?.city || user?.city || "",
-    };
-  }, [trace, user?.city]);
-
-  const { restaurants, menus, args, city } = model;
-  const summary = [];
-  if (restaurants.length) summary.push(`${restaurants.length} restaurant${restaurants.length === 1 ? "" : "s"}`);
-  if (args.cuisine) summary.push(args.cuisine);
-  if (args.diet && DIET_SHORT[args.diet]) summary.push(DIET_SHORT[args.diet]);
-  if (args.max_price) summary.push(`Under ${inr(args.max_price)}`);
-  if (args.max_eta_minutes) summary.push(`Within ${args.max_eta_minutes} min`);
-  if (args.query) summary.push(`“${args.query}”`);
-
-  const cartItems = cart?.items || [];
-
-  return (
-    <section className="results-panel" aria-label="Results">
-      <div className="results-head-row">
-        <div className="results-head">
-          <span className="eyebrow">RECOMMENDED FOR YOU · {city ? city.toUpperCase() : "NEARBY"}</span>
-          <h2>Tonight&apos;s shortlist</h2>
-          <p className="results-sub">{restaurants.length ? summary.join(" · ") : "Matched to your profile, budget and timing."}</p>
+    <div className="rail-pane">
+      <header className="rail-head">
+        <span className="mono-label">TOOL TRACE</span>
+        <span className="mono-label">LATEST TURN</span>
+      </header>
+      {items.length === 0 ? (
+        <div className="rail-empty">
+          <p>No tool calls yet.</p>
+          <p>Ask Genie for a dish, cuisine or restaurant and every step will show up here.</p>
         </div>
-        <div className="filter-pills" role="group" aria-label="Filter dishes">
-          {[
-            ["all", "All"],
-            ["veg", "Veg Only"],
-            ["under300", "Under ₹300"],
-            ["quick", "Delivery < 35m"],
-          ].map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`filter-pill ${filter === key ? "active" : ""}`}
-              onClick={() => setFilter(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {restaurants.length === 0 ? (
-        <p className="results-empty">
-          When Genie searches for dishes or restaurants, the matching restaurant cards and menus will appear here.
-        </p>
       ) : (
-        <div className="rest-list">
-          {restaurants.map((r) => {
-            const menu = menus[r.id];
-            const menuInfo = menu?.restaurant || {};
-            const closed = r.is_open === false || menuInfo.is_open === false;
-            const seenDishNames = new Set();
-            const dedupe = (list) =>
-              list.filter((d) => {
-                const key = String(d?.name || "").trim().toLowerCase();
-                if (!key || seenDishNames.has(key)) return false;
-                seenDishNames.add(key);
-                return true;
-              });
-            const filterDish = (d) => {
-              if (filter === "veg") return d.veg_type === "veg" || d.veg_type === "jain";
-              if (filter === "under300") return Number(d.price || 0) <= 300;
-              if (filter === "quick") return Number(d.eta_minutes || eta || 99) <= 35;
-              return true;
-            };
-            const rawDishes = (menu?.dishes?.length
-              ? dedupe(menu.dishes)
-              : dedupe(
-                  (r.top_dishes || []).map((d) => ({
-                    id: d.dish_id || d.id,
-                    name: d.name,
-                    price: d.price,
-                    rating: d.rating,
-                    eta_minutes: d.eta_minutes,
-                    veg_type: d.veg_type,
-                    spice_level: d.spice_level,
-                    allergens: d.allergens,
-                  }))
-                )
-            ).filter(filterDish).slice(0, 5);
-            const cuisine = r.cuisine || menuInfo.cuisine || "";
-            const rating = r.rating ?? menuInfo.rating;
-            const eta = r.eta_minutes ?? menuInfo.eta_minutes;
-            const band = PRICE_BANDS[r.price_band] || (r.price_band ? "₹".repeat(Math.min(4, Number(r.price_band))) : "");
-            const metaParts = [cuisine, rating ? `★ ${Number(rating).toFixed(1)}` : "", eta ? `${eta} min` : "", band].filter(Boolean);
-            return (
-              <article key={r.id} className={`rest-card ${closed ? "closed" : ""}`}>
-                <header className="rest-head">
-                  <div className="rest-tile" aria-hidden="true">
-                    {initials(r.name)}
-                  </div>
-                  <div className="rest-info">
-                    <div className="rest-title-row">
-                      <h4>{r.name}</h4>
-                      {closed && <span className="tag tag-closed">Closed</span>}
-                    </div>
-                    <p className="rest-meta">{metaParts.join(" · ")}</p>
-                  </div>
-                </header>
-                {rawDishes.length > 0 && (
-                  <ul className="dish-list">
-                    {rawDishes.map((d) => {
-                      const dishId = d.id || d.dish_id;
-                      const cartItem = cartItems.find((i) => i.dish_id === dishId);
-                      const disabled = closed || busy;
-                      return (
-                        <li key={dishId || d.name} className={`dish-row ${closed ? "disabled" : ""}`}>
-                          <div className="dish-main">
-                            <div className="dish-name-row">
-                              {d.veg_type && <DietMark vegType={d.veg_type} />}
-                              <span className="dish-name">{d.name}</span>
-                              {typeof d.spice_level === "number" && d.spice_level > 0 && <SpiceDots level={d.spice_level} />}
-                            </div>
-                            {Array.isArray(d.allergens) && d.allergens.length > 0 && (
-                              <div className="dish-tags">
-                                {d.allergens.map((a) => (
-                                  <span key={a} className="allergen-pill">
-                                    {ALLERGEN_LABELS[a] || a}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                          <div className="dish-side">
-                            <span className="dish-price">{inr(d.price)}</span>
-                            {cartItem ? (
-                              <div className="stepper" role="group" aria-label={`Quantity for ${d.name}`}>
-                                <button
-                                  type="button"
-                                  aria-label={`Remove one ${d.name}`}
-                                  onClick={() => onChangeQty(cartItem, -1)}
-                                  disabled={disabled}
-                                >
-                                  −
-                                </button>
-                                <span>{cartItem.quantity}</span>
-                                <button
-                                  type="button"
-                                  aria-label={`Add one ${d.name}`}
-                                  onClick={() => onChangeQty(cartItem, 1)}
-                                  disabled={disabled}
-                                >
-                                  +
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn btn-add"
-                                onClick={() => onAddDish(d, r)}
-                                disabled={disabled || !dishId}
-                                title={closed ? "Restaurant is closed" : `Add ${d.name} to cart`}
-                              >
-                                Add
-                              </button>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </article>
-            );
-          })}
-        </div>
+        <>
+          <ul className="trace-list">
+            {items.map((t) => (
+              <TraceExpandableRow key={t.id} item={t} />
+            ))}
+          </ul>
+          {meta && (
+            <p className="trace-meta">
+              <span>{ENGINE_LABELS[meta.engine] || meta.engine}</span>
+              {typeof meta.t_first_token_ms === "number" && <span>first token {formatLatency(meta.t_first_token_ms)}</span>}
+              {typeof meta.t_total_ms === "number" && <span>total {formatLatency(meta.t_total_ms)}</span>}
+            </p>
+          )}
+        </>
       )}
-    </section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Chat message
+// ---------------------------------------------------------------------------
+export function MessageBubble({ message, cart, busy, user, onAddDish, onChangeQty, onRetry }) {
+  const isUser = message.role === "user";
+  const stamp = message.ts ? formatClock(message.ts) : "";
+
+  if (isUser) {
+    return (
+      <div className="msg msg-user">
+        <div className="msg-user-bubble">
+          <RichText text={message.text} />
+        </div>
+        {stamp && <time className="msg-time">{stamp}</time>}
+      </div>
+    );
+  }
+
+  const trace = message.trace || [];
+  const streaming = Boolean(message.streaming);
+  const hasResults = traceHasResults(trace);
+  const prose = useMemo(() => sanitizeAssistantProse(message.text, hasResults), [message.text, hasResults]);
+  const hasText = Boolean(prose.text);
+  const runningTool = trace.find((t) => t.running);
+  const statusText = runningTool ? `Running ${runningTool.name}…` : message.status || "Thinking…";
+
+  return (
+    <div className="msg msg-assistant">
+      <span className="msg-avatar" aria-hidden="true">
+        <Icon name="leaf" size={14} strokeWidth={2} />
+      </span>
+      <div className="msg-body">
+        {streaming && !hasText && (
+          <div className="msg-wait">
+            <span className="msg-status" role="status">
+              <i className="live-dot" aria-hidden="true" />
+              {statusText}
+            </span>
+          </div>
+        )}
+
+        {hasText && (
+          <div className={`msg-text ${hasResults ? "is-summary" : ""}`}>
+            <RichText text={prose.text} />
+            {streaming && <span className="caret" aria-hidden="true" />}
+          </div>
+        )}
+
+        {!streaming && prose.missingStructured && (
+          <p className="msg-structured-note" role="status">
+            Structured restaurant results weren&apos;t returned for this turn. Ask again to load live cards.
+          </p>
+        )}
+
+        {streaming && hasText && (
+          <div className="msg-status" role="status">
+            <i className="live-dot" aria-hidden="true" />
+            {statusText}
+          </div>
+        )}
+
+        {hasResults && (
+          <StructuredResults
+            trace={trace}
+            cart={cart}
+            busy={busy}
+            user={user}
+            onAddDish={onAddDish}
+            onChangeQty={onChangeQty}
+          />
+        )}
+
+        {message.error && (
+          <div className="msg-error" role="alert">
+            <span>{message.error}</span>
+            {message.retryText && onRetry && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onRetry(message.retryText)} disabled={busy}>
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
+        {!streaming && (
+          <div className="msg-foot">
+            {trace.length > 0 && <TraceChip trace={trace} />}
+            {typeof message.t_first_token_ms === "number" && (
+              <span className="msg-latency">{formatLatency(message.t_first_token_ms)} first</span>
+            )}
+            {typeof message.t_total_ms === "number" && (
+              <span className="msg-latency">{formatLatency(message.t_total_ms)} total</span>
+            )}
+            {message.engine && <span className="msg-engine">{ENGINE_LABELS[message.engine] || message.engine}</span>}
+            {stamp && <time className="msg-time">{stamp}</time>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Empty state
+// ---------------------------------------------------------------------------
+export function ChatEmpty({ firstName, suggestions, busy, onPick }) {
+  const hour = new Date().getHours();
+  const part = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  return (
+    <div className="empty-state">
+      <h2 className="empty-greeting">
+        {part}, {firstName}.
+      </h2>
+      <p className="empty-sub">Tell Genie what you feel like — it checks your profile, shows a preview and only orders when you confirm.</p>
+      <div className="suggestions">
+        {suggestions.slice(0, 4).map((s) => (
+          <button key={s.title} type="button" className="suggestion" onClick={() => onPick(s.prompt)} disabled={busy}>
+            <strong>{s.title}</strong>
+            <span>{s.sub}</span>
+          </button>
+        ))}
+      </div>
+      <p className="empty-fine">
+        Unsafe dishes and closed restaurants are blocked · orders above ₹2,000 need a second confirmation · confirmations expire in 5
+        minutes.
+      </p>
+    </div>
   );
 }
 
 // ---------------------------------------------------------------------------
 // Cart
 // ---------------------------------------------------------------------------
-export function CartPanel({ cart, busy, hasConfirmation, onPreview, onClear, onChangeQty, onRemove }) {
+export function CartPanel({ cart, confirmation, user, busy, onPreview, onClear, onChangeQty, onRemove }) {
   const items = cart?.items || [];
-  const total = cart?.total || 0;
+  const total = cart?.total ?? 0;
   const subtotal = cart?.subtotal ?? total;
   const isEmpty = items.length === 0;
+  const deliveryFee =
+    typeof cart?.delivery_fee === "number"
+      ? cart.delivery_fee
+      : typeof confirmation?.preview?.delivery_fee === "number" &&
+          confirmation.restaurant_id === cart?.restaurant_id &&
+          Number(confirmation.total) === Number(total)
+        ? confirmation.preview.delivery_fee
+        : null;
+  const checks = useMemo(() => computeProvableChecks(cart, user), [cart, user]);
+
   return (
-    <section className="card cart-card">
-      <header className="card-head">
-        <div>
-          <span className="eyebrow">YOUR CART</span>
-          <h3 className="serif-title">Order summary</h3>
-        </div>
+    <div className="rail-pane">
+      <header className="rail-head">
+        <span className="mono-label">YOUR CART</span>
         {!isEmpty && (
-          <button className="link-btn" onClick={onClear} disabled={busy}>
+          <button type="button" className="link-btn" onClick={onClear} disabled={busy}>
             Clear
           </button>
         )}
       </header>
+
       {isEmpty ? (
-        <p className="empty-note">
-          Your cart is empty. Ask Genie for a dish, a cuisine or a budget, and it will pick something that fits your profile.
-        </p>
+        <div className="rail-empty">
+          <p>Your cart is empty.</p>
+          <p>Add a dish from the chat or ask Genie for a recommendation.</p>
+        </div>
       ) : (
         <>
           <div className="cart-rest">
             <span>{cart.restaurant_name}</span>
-            <code>{cart.restaurant_id}</code>
           </div>
           <ul className="cart-items">
             {items.map((item) => (
               <li key={item.dish_id} className="cart-item">
-                <div className="ci-top">
-                  <div className="ci-info">
-                    <div className="ci-name">
-                      {item.veg_type && <DietMark vegType={item.veg_type} />}
-                      <strong>{item.name}</strong>
-                    </div>
-                    <small className="ci-unit">{inr(item.unit_price)} each</small>
-                    {Array.isArray(item.allergens) && item.allergens.length > 0 && (
-                      <div className="ci-tags">
-                        {item.allergens.map((a) => (
-                          <span key={a} className="allergen-pill">
-                            {ALLERGEN_LABELS[a] || a}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                <ItemTile vegType={item.veg_type} small />
+                <div className="cart-item-main">
+                  <div className="cart-item-top">
+                    <span className="cart-item-name">{item.name}</span>
+                    <strong className="cart-item-total">{inr(item.line_total)}</strong>
                   </div>
-                  <button
-                    type="button"
-                    className="icon-btn ci-remove"
-                    title="Remove item"
-                    aria-label={`Remove ${item.name}`}
-                    onClick={() => onRemove(item)}
-                    disabled={busy}
-                  >
-                    <Icon name="close" size={14} />
-                  </button>
-                </div>
-                <div className="ci-bottom">
-                  <div className="stepper" role="group" aria-label={`Quantity for ${item.name}`}>
+                  <span className="cart-item-meta">
+                    × {item.quantity} · {inr(item.unit_price)} each
+                  </span>
+                  <div className="cart-item-controls">
+                    <div className="stepper is-sm" role="group" aria-label={`Quantity for ${item.name}`}>
+                      <button type="button" aria-label={`Remove one ${item.name}`} onClick={() => onChangeQty(item, -1)} disabled={busy}>
+                        <Icon name="minus" size={13} strokeWidth={2} />
+                      </button>
+                      <span aria-live="polite">{item.quantity}</span>
+                      <button type="button" aria-label={`Add one ${item.name}`} onClick={() => onChangeQty(item, 1)} disabled={busy}>
+                        <Icon name="plus" size={13} strokeWidth={2} />
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      aria-label={`Remove one ${item.name}`}
-                      onClick={() => onChangeQty(item, -1)}
+                      className="cart-remove-btn"
+                      onClick={() => onRemove(item)}
                       disabled={busy}
+                      aria-label={`Remove ${item.name} from cart`}
+                      title="Remove item"
                     >
-                      −
-                    </button>
-                    <span>{item.quantity}</span>
-                    <button type="button" aria-label={`Add one ${item.name}`} onClick={() => onChangeQty(item, 1)} disabled={busy}>
-                      +
+                      Remove
                     </button>
                   </div>
-                  <div className="ci-total">{inr(item.line_total)}</div>
                 </div>
               </li>
             ))}
           </ul>
+
           <div className="cart-totals">
             <div className="sum-row">
               <span>Subtotal</span>
               <span>{inr(subtotal)}</span>
             </div>
+            {deliveryFee !== null && (
+              <div className="sum-row">
+                <span>Delivery</span>
+                <span>{deliveryFee === 0 ? "Free" : inr(deliveryFee)}</span>
+              </div>
+            )}
             <div className="sum-row sum-total">
               <span>Total</span>
               <strong>{inr(total)}</strong>
             </div>
-            <p className="cart-note">Delivery and taxes are confirmed in the order preview.</p>
           </div>
-          <div className="cart-foot">
-            {cart.requires_extra_confirmation && (
-              <p className="warn-note">Above ₹2,000 — you&apos;ll be asked to confirm again before ordering.</p>
-            )}
-            <button className="btn btn-primary btn-block" onClick={onPreview} disabled={busy}>
-              {hasConfirmation ? `Place order · ${inr(total)} →` : `Preview order · ${inr(total)}`}
-            </button>
-          </div>
+
+          {checks.length > 0 && (
+            <div className="checks-card" aria-label="Checks passed">
+              <span className="checks-icon" aria-hidden="true">
+                <Icon name="shield" size={18} strokeWidth={1.8} />
+              </span>
+              <div className="checks-body">
+                <strong>Checks passed</strong>
+                <ul className="checks-list">
+                  {checks.map((label) => (
+                    <li key={label}>
+                      <Icon name="check" size={13} strokeWidth={2.4} />
+                      <span>{label}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {cart.requires_extra_confirmation && (
+            <p className="warn-note">Above ₹2,000 — you&apos;ll be asked to confirm again before ordering.</p>
+          )}
+
+          <button type="button" className="btn btn-primary btn-block" onClick={onPreview} disabled={busy}>
+            Preview order · {inr(total)}
+          </button>
         </>
       )}
-    </section>
+    </div>
   );
 }
 
 // ---------------------------------------------------------------------------
 // Confirmation
 // ---------------------------------------------------------------------------
+function secondsLeft(expiresAt) {
+  if (!expiresAt) return null;
+  const target = new Date(expiresAt).getTime();
+  if (Number.isNaN(target)) return null;
+  return Math.max(0, Math.round((target - Date.now()) / 1000));
+}
+
 function useCountdown(expiresAt) {
   const [remaining, setRemaining] = useState(() => secondsLeft(expiresAt));
   useEffect(() => {
@@ -1391,93 +1522,78 @@ function useCountdown(expiresAt) {
   return remaining;
 }
 
-function secondsLeft(expiresAt) {
-  if (!expiresAt) return null;
-  const target = new Date(expiresAt).getTime();
-  if (Number.isNaN(target)) return null;
-  return Math.max(0, Math.round((target - Date.now()) / 1000));
-}
-
-export function ConfirmationCard({ confirmation, onConfirm, onDecline, busy }) {
+export function ConfirmationCard({ confirmation, busy, onConfirm, onDecline, user }) {
   const remaining = useCountdown(confirmation?.expires_at);
   const expired = remaining !== null && remaining <= 0;
   if (!confirmation) return null;
+
   const mins = remaining !== null ? Math.floor(remaining / 60) : 5;
   const secs = remaining !== null ? remaining % 60 : 0;
-  const high = Boolean(confirmation.requires_extra_confirmation);
-  const preview = confirmation.preview || {};
-  const subtotal = preview.subtotal ?? confirmation.total;
-  const deliveryFee = preview.delivery_fee;
+  const high = Boolean(confirmation.requires_extra_confirmation || confirmation.high_value);
+  const city = confirmation.preview?.address?.city || confirmation.city || user?.city || "";
+  const items = confirmation.items || [];
+
   return (
-    <section className={`card confirm-card ${high ? "high" : ""}`}>
+    <section className={`confirm-card ${high ? "is-high" : ""}`} aria-label="Order confirmation">
       <header className="confirm-head">
-        <h3>{high ? "Confirm high-value order" : "Confirm your order"}</h3>
-        <span className={`countdown ${expired ? "expired" : ""}`} title="Confirmation expires in 5 minutes">
+        <div className="confirm-heading">
+          <span className="confirm-leaf" aria-hidden="true">
+            <Icon name="leaf" size={15} strokeWidth={2} />
+          </span>
+          <h3 className="confirm-title">{high ? "Confirm high-value order" : "Confirm your order"}</h3>
+        </div>
+        <span className={`countdown ${expired ? "is-expired" : ""}`} title="Confirmation expires in 5 minutes">
           <Icon name="clock" size={12} />
           {remaining === null ? "5:00" : expired ? "Expired" : `${mins}:${String(secs).padStart(2, "0")}`}
         </span>
       </header>
-      <div className="confirm-rest">
-        <strong>{confirmation.restaurant_name}</strong>
-        <code>{confirmation.restaurant_id}</code>
-      </div>
+
       <ul className="confirm-items">
-        {(confirmation.items || []).map((item) => (
+        {items.map((item) => (
           <li key={item.dish_id}>
-            <span>
-              {item.quantity} × {item.name}
+            <span className="confirm-item-name">
+              {item.name} <span className="confirm-qty">× {item.quantity}</span>
             </span>
-            <span>{inr(item.line_total)}</span>
+            <span className="confirm-leader" aria-hidden="true" />
+            <span className="confirm-item-price">{inr(item.line_total)}</span>
           </li>
         ))}
       </ul>
-      <div className="confirm-breakdown">
-        <div className="sum-row">
-          <span>Subtotal</span>
-          <span>{inr(subtotal)}</span>
-        </div>
-        <div className="sum-row">
-          <span>Delivery</span>
-          <span>{deliveryFee === 0 ? "Free" : deliveryFee != null ? inr(deliveryFee) : "Included"}</span>
-        </div>
-        <div className="sum-row sum-total">
-          <span>To pay</span>
-          <strong>{inr(confirmation.total)}</strong>
-        </div>
+
+      <div className="confirm-total-row">
+        <span className="mono-label">TOTAL</span>
+        <strong className="confirm-total">{inr(confirmation.total)}</strong>
       </div>
-      <div className="confirm-meta">
-        <div>
-          <small>Items</small>
-          <strong>{confirmation.item_count ?? (confirmation.items || []).length}</strong>
-        </div>
-        <div>
-          <small>ETA</small>
-          <strong>~{confirmation.eta_minutes} min</strong>
-        </div>
-        <div>
-          <small>Payment</small>
-          <strong>{String(confirmation.payment_method || "cash_on_delivery").replaceAll("_", " ")}</strong>
-        </div>
+
+      <div className="confirm-meta-row">
+        <span className="confirm-eta-inline">
+          <Icon name="clock" size={14} />
+          {confirmation.eta_minutes ? `ETA ${confirmation.eta_minutes} min` : "ETA pending"}
+        </span>
+        <span className="confirm-place">{[confirmation.restaurant_name, city].filter(Boolean).join(" · ")}</span>
       </div>
+
       {high && (
-        <p className="warn-note">
-          This total is above ₹2,000. Genie needs one more explicit confirmation — nothing is ordered until you say yes again.
-        </p>
+        <p className="confirm-high-note">This total is above ₹2,000. Confirm once more to place this high-value order.</p>
       )}
-      <p className="confirm-id">
-        Single-use confirmation <code>{String(confirmation.confirmation_id || "").slice(0, 14)}…</code>
-      </p>
+
       <div className="confirm-actions">
-        <button className="btn btn-primary" onClick={onConfirm} disabled={busy || expired}>
-          {high ? `Place order · ${inr(confirmation.total)}` : "Place order"}
+        <button type="button" className="btn btn-primary confirm-btn-primary" onClick={onConfirm} disabled={busy || expired}>
+          <span>Confirm order</span>
+          <Icon name="arrowRight" size={16} strokeWidth={2} />
         </button>
-        <button className="btn btn-ghost" onClick={onDecline} disabled={busy} title="Dismiss preview and edit your cart">
+        <button
+          type="button"
+          className="btn btn-ghost confirm-btn-edit"
+          onClick={onDecline}
+          disabled={busy}
+          title="Dismiss this preview and edit your cart"
+        >
           Edit cart
         </button>
       </div>
-      {expired && (
-        <p className="form-error">This confirmation expired after 5 minutes. Ask Genie to preview the order again.</p>
-      )}
+
+      {expired && <p className="form-error">This confirmation expired after 5 minutes. Ask Genie to preview the order again.</p>}
     </section>
   );
 }
@@ -1485,20 +1601,35 @@ export function ConfirmationCard({ confirmation, onConfirm, onDecline, busy }) {
 // ---------------------------------------------------------------------------
 // Order tracking
 // ---------------------------------------------------------------------------
-const ORDER_STEPS = [
-  ["PLACED", "Order placed"],
-  ["ACCEPTED", "Accepted by kitchen"],
-  ["PREPARING", "Preparing"],
-  ["OUT_FOR_DELIVERY", "On the way"],
-  ["DELIVERED", "Delivered"],
+const ORDER_TIMELINE_STEPS = [
+  { key: "CONFIRMED", label: "Confirmed", statuses: ["PLACED", "ACCEPTED"] },
+  { key: "PREPARING", label: "Preparing", statuses: ["PREPARING"] },
+  { key: "ON_THE_WAY", label: "On the way", statuses: ["OUT_FOR_DELIVERY"] },
+  { key: "DELIVERED", label: "Delivered", statuses: ["DELIVERED"] },
 ];
+
+const STATUS_LABELS = {
+  PLACED: "Placed",
+  ACCEPTED: "Accepted",
+  PREPARING: "Preparing",
+  OUT_FOR_DELIVERY: "Out for delivery",
+  DELIVERED: "Delivered",
+  CANCELLED: "Cancelled",
+};
+
+function statusLabel(status) {
+  const key = String(status || "").toUpperCase();
+  return STATUS_LABELS[key] || key.replaceAll("_", " ").toLowerCase();
+}
 
 export function OrderPanel({ order, busy, onRefresh, onCancel }) {
   const statusUpper = String(order?.status || "").toUpperCase();
   const cancelled = statusUpper === "CANCELLED";
-  const currentIdx = order ? ORDER_STEPS.findIndex(([key]) => key === statusUpper) : -1;
   const delivered = statusUpper === "DELIVERED";
-  const active = order && !cancelled && !delivered;
+  const currentIdx = order
+    ? ORDER_TIMELINE_STEPS.findIndex((step) => step.statuses.includes(statusUpper))
+    : -1;
+  const active = Boolean(order) && !cancelled && !delivered;
 
   const stepState = (idx) => {
     if (cancelled || currentIdx < 0) return "upcoming";
@@ -1509,91 +1640,231 @@ export function OrderPanel({ order, busy, onRefresh, onCancel }) {
   };
 
   return (
-    <section className="card order-card">
-      <header className="card-head">
-        <h3>Order tracking</h3>
+    <div className="rail-pane">
+      <header className="rail-head">
+        <span className="mono-label">ORDER STATUS</span>
         {order && (
-          <button className="link-btn" onClick={onRefresh} disabled={busy}>
+          <button type="button" className="link-btn" onClick={onRefresh} disabled={busy}>
             Refresh
           </button>
         )}
       </header>
+
       {!order ? (
-        <p className="empty-note">No orders yet. Once you place an order, its live status will appear here.</p>
+        <div className="rail-empty">
+          <p>No order yet — preview your cart to place one.</p>
+        </div>
       ) : (
         <>
           <div className="order-top">
             <div>
               <code className="order-id">{order.order_id}</code>
-              <div className="order-rest">
+              <p className="order-rest">
                 {order.restaurant_name} · {order.item_count} item{order.item_count === 1 ? "" : "s"}
-              </div>
+              </p>
             </div>
-            <span className={`order-status status-${order.status}`}>{String(order.status || "").replaceAll("_", " ")}</span>
+            <span className={`order-status status-${statusUpper.toLowerCase()}`}>{statusLabel(statusUpper)}</span>
           </div>
 
           {cancelled ? (
             <div className="cancelled-note">Order cancelled{order.cancel_reason ? ` — ${order.cancel_reason}` : ""}.</div>
           ) : (
             <ol className="timeline">
-              {ORDER_STEPS.map(([key, label], idx) => (
-                <li key={key} className={`timeline-step ${stepState(idx)}`}>
-                  <span className="timeline-dot" />
-                  <span className="timeline-label">{label}</span>
-                </li>
-              ))}
+              {ORDER_TIMELINE_STEPS.map((step, idx) => {
+                const state = stepState(idx);
+                return (
+                  <li key={step.key} className={`timeline-step ${state}`}>
+                    <span className="timeline-dot" aria-hidden="true">
+                      {state === "done" && <Icon name="check" size={11} strokeWidth={2.8} />}
+                    </span>
+                    <span className="timeline-label">{step.label}</span>
+                  </li>
+                );
+              })}
             </ol>
           )}
 
           <ul className="confirm-items order-items">
             {(order.items || []).map((item) => (
               <li key={item.dish_id}>
-                <span>
-                  {item.quantity} × {item.name}
+                <span className="confirm-item-name">
+                  {item.name} <span className="confirm-qty">× {item.quantity}</span>
                 </span>
-                <span>{inr(item.line_total)}</span>
+                <span className="confirm-leader" aria-hidden="true" />
+                <span className="confirm-item-price">{inr(item.line_total)}</span>
               </li>
             ))}
           </ul>
-          <div className="order-meta">
+
+          <div className="order-summary">
             <div>
-              <small>Total</small>
+              <span className="mono-label">TOTAL</span>
               <strong>{inr(order.total)}</strong>
             </div>
             <div>
-              <small>ETA</small>
-              <strong>~{order.eta_minutes} min</strong>
-            </div>
-            <div>
-              <small>{active ? "Next update" : "Status"}</small>
-              <strong>
-                {active && order.next_status
-                  ? `${String(order.next_status).replaceAll("_", " ")} in ~${Math.max(0, Math.ceil(order.next_status_in_seconds || 0))}s`
-                  : String(order.status || "").replaceAll("_", " ")}
-              </strong>
+              <span className="mono-label">ETA</span>
+              <strong>{order.eta_minutes ? `${order.eta_minutes} min` : "—"}</strong>
             </div>
           </div>
-          {active && (
-            <p className="order-hint">
-              Simulated live status updates every few seconds.{" "}
-              {order.cancellable ? "You can still cancel this order." : "This order can no longer be cancelled."}
+
+          {active && order.next_status && (
+            <p className="order-next">
+              Next: {statusLabel(order.next_status)} in ~{Math.max(0, Math.ceil(order.next_status_in_seconds || 0))}s
             </p>
           )}
+          {active && (
+            <p className="order-hint">
+              Status updates automatically. {order.cancellable ? "You can still cancel this order." : "This order can no longer be cancelled."}
+            </p>
+          )}
+
           {order.cancellable && (
-            <button className="btn btn-danger-ghost btn-block" onClick={() => onCancel(order.order_id)} disabled={busy}>
+            <button type="button" className="btn btn-danger-ghost btn-block" onClick={() => onCancel(order.order_id)} disabled={busy}>
               Cancel order
             </button>
           )}
         </>
       )}
-    </section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Right rail / bottom sheet: Cart | Trace | Order
+// ---------------------------------------------------------------------------
+const RAIL_TABS = [
+  { key: "cart", label: "Cart" },
+  { key: "trace", label: "Trace" },
+  { key: "order", label: "Order" },
+];
+
+export function OrderRail({
+  tab,
+  onTab,
+  open,
+  onOpenChange,
+  cart,
+  confirmation,
+  order,
+  trace,
+  lastAssistant,
+  busy,
+  user,
+  onPreview,
+  onClear,
+  onChangeQty,
+  onRemove,
+  onRefreshOrder,
+  onCancelOrder,
+}) {
+  const count = cart?.item_count ?? 0;
+  const total = cart?.total ?? 0;
+  const tabRefs = useRef([]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") onOpenChange(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onOpenChange]);
+
+  const handleTabKeyDown = (e, idx) => {
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % RAIL_TABS.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + RAIL_TABS.length) % RAIL_TABS.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = RAIL_TABS.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      onTab(RAIL_TABS[nextIdx].key);
+      tabRefs.current[nextIdx]?.focus();
+    }
+  };
+
+  return (
+    <>
+      {open && <div className="rail-scrim" onClick={() => onOpenChange(false)} aria-hidden="true" />}
+      <aside className={`rail ${open ? "open" : ""}`} aria-label="Cart, trace and order">
+        <div className="rail-sheet" id="rail-sheet">
+          <div className="rail-card">
+            <div className="rail-tabs-row">
+              <div className="rail-tabs" role="tablist" aria-label="Order details">
+                {RAIL_TABS.map((t, idx) => (
+                  <button
+                    key={t.key}
+                    ref={(el) => {
+                      tabRefs.current[idx] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    id={`rail-tab-${t.key}`}
+                    aria-selected={tab === t.key}
+                    tabIndex={tab === t.key ? 0 : -1}
+                    className={`rail-tab ${tab === t.key ? "active" : ""}`}
+                    onClick={() => onTab(t.key)}
+                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  >
+                    {t.label}
+                    {t.key === "cart" && count > 0 && <span className="tab-badge">{count}</span>}
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="icon-btn-sm rail-close" onClick={() => onOpenChange(false)} aria-label="Close panel">
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+
+            <div className="rail-panel" role="tabpanel" id="rail-panel-cart" aria-labelledby="rail-tab-cart" hidden={tab !== "cart"}>
+              <CartPanel
+                cart={cart}
+                confirmation={confirmation}
+                user={user}
+                busy={busy}
+                onPreview={onPreview}
+                onClear={onClear}
+                onChangeQty={onChangeQty}
+                onRemove={onRemove}
+              />
+            </div>
+            <div className="rail-panel" role="tabpanel" id="rail-panel-trace" aria-labelledby="rail-tab-trace" hidden={tab !== "trace"}>
+              <TracePanel trace={trace} message={lastAssistant} />
+            </div>
+            <div className="rail-panel" role="tabpanel" id="rail-panel-order" aria-labelledby="rail-tab-order" hidden={tab !== "order"}>
+              <OrderPanel order={order} busy={busy} onRefresh={onRefreshOrder} onCancel={onCancelOrder} />
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="rail-bar"
+          onClick={() => onOpenChange(!open)}
+          aria-expanded={open}
+          aria-controls="rail-sheet"
+          aria-label={`${open ? "Close" : "Open"} cart and order panel. ${count > 0 ? `${count} items, ${inr(total)}` : "Cart empty"}`}
+        >
+          <span className="rail-bar-left">
+            <Icon name="cart" size={17} />
+            <span className="rail-bar-title">
+              Your cart{count > 0 ? ` · ${count} ${count === 1 ? "item" : "items"} · ${inr(total)}` : ""}
+            </span>
+            {count === 0 && <span className="rail-bar-meta">Empty</span>}
+          </span>
+          <span className="rail-bar-right">
+            <Icon name={open ? "chevronDown" : "chevronUp"} size={16} />
+          </span>
+        </button>
+      </aside>
+    </>
   );
 }
 
 // ---------------------------------------------------------------------------
 // Profile modal
 // ---------------------------------------------------------------------------
-export function ProfileModal({ user, meta, onClose, onSave, saving }) {
+export function ProfileModal({ user, meta, onClose, onSave, onLogout, saving }) {
   const cities = meta?.cities || ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
   const allergens = meta?.allergens || ["peanut", "tree_nut", "dairy", "gluten", "soy", "egg", "shellfish"];
   const [form, setForm] = useState(() => ({
@@ -1606,6 +1877,14 @@ export function ProfileModal({ user, meta, onClose, onSave, saving }) {
   }));
   const [error, setError] = useState("");
   const backdropRef = useRef(null);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
   const toggleAllergen = (a) =>
@@ -1636,13 +1915,13 @@ export function ProfileModal({ user, meta, onClose, onSave, saving }) {
         if (e.target === backdropRef.current) onClose();
       }}
     >
-      <form className="modal" onSubmit={submit}>
+      <form className="modal" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" onSubmit={submit}>
         <header className="modal-head">
           <div>
-            <h2>Your food profile</h2>
+            <h2 id="profile-modal-title">Your food profile</h2>
             <p>Genie enforces these on every search, cart and order.</p>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close profile">
+          <button type="button" className="icon-btn-sm" onClick={onClose} aria-label="Close profile">
             <Icon name="close" size={16} />
           </button>
         </header>
@@ -1716,20 +1995,30 @@ export function ProfileModal({ user, meta, onClose, onSave, saving }) {
           />
           <small className="field-help">Delivery ETA is computed from the restaurant to your city-centre address.</small>
         </label>
+        <p className="field-help">Changing your city clears the current chat and cart so Genie searches near your new city.</p>
 
-        {error && <div className="form-error">{error}</div>}
+        {error && (
+          <div className="form-error" role="alert">
+            {error}
+          </div>
+        )}
 
         <div className="modal-actions">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? "Saving…" : "Save profile"}
-          </button>
+          {onLogout && (
+            <button type="button" className="btn btn-ghost modal-logout" onClick={onLogout}>
+              Log out
+            </button>
+          )}
+          <div className="modal-actions-right">
+            <button type="button" className="btn btn-ghost" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? "Saving…" : "Save profile"}
+            </button>
+          </div>
         </div>
       </form>
     </div>
   );
 }
-
-export { useMemo };
