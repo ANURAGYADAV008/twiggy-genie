@@ -2805,26 +2805,8 @@ async def run_agent(
             yield ev
         return
 
-    if OPENAI_API_KEY:
-        try:
-            async for ev in _openai_engine(user_d, message, state, history or [], runner, meter):
-                if ev[0] == "token":
-                    final_parts.append(ev[1].get("text", ""))
-                    meter.mark_token()
-                yield ev
-            engine_used = "openai"
-        except Exception as exc:  # noqa: BLE001
-            note = f"\n\nSorry — I hit an error while talking to OpenAI ({type(exc).__name__}): {exc}"
-            final_parts.append(note)
-            meter.mark_token()
-            yield ("token", {"text": note})
-            yield ("error", {"message": f"{type(exc).__name__}: {exc}"})
-            engine_used = "openai-error"
-        async for ev in finalize(engine_used):
-            yield ev
-        return
-
-    # Offline / local deterministic fallback (when OPENAI_API_KEY is not configured).
+    # Route parseable named-add, browse, alternative, Jain, and constrained searches
+    # to the deterministic local planner (enforces tool budget and low latency).
     named_add = None if pending else _parse_named_add(message, state)
     if named_add is not None:
         reply_text, all_ev = await _handle_named_add_turn(user_d, state, runner, named_add)
@@ -2859,6 +2841,25 @@ async def run_agent(
             async for ev in finalize("local", tool_budget=3):
                 yield ev
             return
+
+    if OPENAI_API_KEY:
+        try:
+            async for ev in _openai_engine(user_d, message, state, history or [], runner, meter):
+                if ev[0] == "token":
+                    final_parts.append(ev[1].get("text", ""))
+                    meter.mark_token()
+                yield ev
+            engine_used = "openai"
+        except Exception as exc:  # noqa: BLE001
+            note = f"\n\nSorry — I hit an error while talking to OpenAI ({type(exc).__name__}): {exc}"
+            final_parts.append(note)
+            meter.mark_token()
+            yield ("token", {"text": note})
+            yield ("error", {"message": f"{type(exc).__name__}: {exc}"})
+            engine_used = "openai-error"
+        async for ev in finalize(engine_used):
+            yield ev
+        return
 
     async for ev in consume_local():
         if ev[0] == "token":

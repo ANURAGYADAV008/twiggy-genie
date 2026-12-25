@@ -373,11 +373,7 @@ const HERO_PREVIEW = {
   restaurantId: "R100",
 };
 const HERO_TRACE = ["search_restaurants", "add_to_cart", "preview_order"];
-const MCP_COMMAND = [
-  "claude mcp add --transport http twiggy-genie \\",
-  "  http://127.0.0.1:8000/mcp \\",
-  '  --header "Authorization: Bearer twiggy-eval-token"',
-].join("\n");
+const DEFAULT_PUBLIC_ORIGIN = "https://twiggy-genie-production-b66d2a3a.up.railway.app";
 
 export function LandingPage({ meta, onOpenAuth }) {
   const [prompt, setPrompt] = useState("");
@@ -385,6 +381,12 @@ export function LandingPage({ meta, onOpenAuth }) {
   const restaurants = meta?.restaurants ?? 120;
   const dishes = Number(meta?.dishes ?? 3000).toLocaleString("en-IN");
   const toolCount = Array.isArray(meta?.tools) ? meta.tools.length : 8;
+  const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : DEFAULT_PUBLIC_ORIGIN;
+  const mcpCommand = [
+    "claude mcp add --transport http twiggy-genie \\",
+    `  ${origin}/mcp \\`,
+    '  --header "Authorization: Bearer <your-token>"',
+  ].join("\n");
 
   const tryGenie = (e) => {
     e?.preventDefault();
@@ -593,7 +595,7 @@ export function LandingPage({ meta, onOpenAuth }) {
               <code>{meta?.mcp_endpoint || "/mcp"}</code> — restaurants, menus, cart, preview, orders and tracking.
             </p>
             <pre className="code-block" aria-label="Claude MCP setup command">
-              <code>{MCP_COMMAND}</code>
+              <code>{mcpCommand}</code>
             </pre>
             <p className="mcp-note">
               Full API reference at{" "}
@@ -615,7 +617,7 @@ export function LandingPage({ meta, onOpenAuth }) {
                 <strong>0</strong> constraint violations
               </li>
               <li>
-                <strong>52</strong> unit &amp; integration tests
+                <strong>70</strong> unit &amp; integration tests
               </li>
               <li>
                 <strong>{toolCount}</strong> typed tools shared with MCP

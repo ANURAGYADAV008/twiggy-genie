@@ -2170,27 +2170,18 @@ def test_openai_receives_last_results_and_guards_menu_spice_claims(monkeypatch, 
 
 
 def test_openai_handles_natural_queries_directly_without_regex_hijacking(monkeypatch, seed):
-    # 1) "get me a light jain lunch" goes directly to OpenAI when OPENAI_API_KEY is set,
-    #    and _enforce_query_constraints_on_search still protects diet='jain' and exclude_desserts.
-    s1 = _FakeStream(
-        [
-            _chunk(
-                tool_calls=[_tool_delta(0, id="call_oi1", name="search_restaurants", arguments='{"city": "Pune"}')],
-                finish_reason="tool_calls",
-            )
-        ]
-    )
-    s2 = _FakeStream([_chunk(content="Here are light Jain lunch options in Pune.", finish_reason="stop")])
-    agent_mod, fake = _patch_openai(monkeypatch, [s1, s2])
+    # 1) Parseable Jain lunch routes to LocalPlanner (tool budget + low latency per spec).
+    agent_mod, fake = _patch_openai(monkeypatch, [])
     user = make_user(city="Pune", diet="any", allergens=[])
     events, _ = asyncio.run(agent_mod.collect_agent_events(user, "get me a light jain lunch", {}))
-    assert len(fake.completions.requests) == 2
+    assert len(fake.completions.requests) == 0
     done = next(d for n, d in events if n == "done")
-    assert done["engine"] == "openai"
+    assert done["engine"] == "local"
+    assert done["over_budget"] is False
     sr = next(d for n, d in events if n == "tool_result" and d["name"] == "search_restaurants")
     assert sr["arguments"]["diet"] == "jain" and sr["arguments"]["exclude_desserts"] is True
 
-    # 2) Ungrounded reply with 0 tool calls forces tool_choice="required" on retry.
+    # 2) Natural/typo query goes to OpenAI; ungrounded 0-tool reply forces tool_choice="required" on retry.
     g1 = _FakeStream([_chunk(content="Try Gulab Jamun and Rasmalai from Chaat Point 23!", finish_reason="stop")])
     g2 = _FakeStream(
         [

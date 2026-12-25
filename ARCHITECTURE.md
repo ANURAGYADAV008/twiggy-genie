@@ -12,7 +12,7 @@ This document explains **how** Twiggy Genie is put together: the components, the
 | **One behaviour across surfaces** | Chat agent, REST tools, REST cart/order endpoints and the MCP server all funnel through `call_tool(name, arguments, user_id)`. There is no second implementation of ordering logic. |
 | **No-key usability** | `LocalPlanner` implements the same tool-calling contract deterministically. A missing (or failing) OpenAI key never disables the product or evals. |
 | **Streaming & observability** | Chat is streamed over SSE. A `LatencyMeter` records request start → first SSE byte, first token, per-tool and per-LLM timings; the logger writes SQLite and `logs/latency.jsonl` on every turn. |
-| **Reproducible evaluation** | 40 dataset intents × real HTTP/SSE turns, with expect-rule validation against the source catalogue and isolated per-intent eval users. 36 deterministic tests cover core, guardrails, auth, API, raw MCP and the OpenAI engine (mocked streams). |
+| **Reproducible evaluation** | 40 dataset intents × real HTTP/SSE turns, with expect-rule validation against the source catalogue and isolated per-intent eval users. 70 deterministic tests cover core, guardrails, confirmations, Jain/allergen taxonomy, dish resolution, auth, API, raw MCP and the OpenAI engine (mocked streams). |
 | **Trustworthy data** | Dataset IDs are preserved. Restaurant descriptions are treated as untrusted data and sanitized before they can reach an LLM or client. |
 
 **Runtime stack:** Python 3.14 + FastAPI + FastMCP 4.x (Streamable HTTP) + SQLAlchemy 2.x/SQLite + official `openai` SDK; React 18 + Vite 6; no UI framework, no external state library, no infrastructure beyond one process and one SQLite file.
@@ -86,7 +86,7 @@ A catch-all SPA route (`/{path:path}`) would sit at the same level and intercept
 | `frontend/src/components.jsx` | Pure-ish view components: `AuthScreen`, `MessageBubble`, `ToolTracePanel`, `CartPanel`, `ConfirmationCard`, `OrderPanel`, `ProfileModal`, `Logo`, `RichText`. | React |
 | `frontend/src/styles.css` | Hand-written design system (tokens, warm dark theme, responsive grid, animations). | — |
 | `evals/run_evals.py` | Eval harness: optional server spawn, eval-token users, SSE turn driver, follow-up yes-turns, expect validators, latency fetch, report writer. | stdlib HTTP |
-| `tests/test_core.py` | 36 pytest tests over isolated temp DB: core, guardrails, API, SSE, MCP, OpenAI engine (mocked streams). | FastAPI TestClient |
+| `tests/test_core.py` | 70 pytest tests over isolated temp DB: core, guardrails, Jain/allergen taxonomy, dish resolution, API, SSE, MCP, OpenAI engine (mocked streams). | FastAPI TestClient |
 
 Dependency direction is strictly acyclic: `store → models`; `filters → store(constants)`; `seed → filters, store`; `core → seed, filters, store`; `auth → store, seed, models`; `tools → core, auth, models`; `agent → tools`; `main → agent, auth, store, tools`. No React or LLM concerns leak into `core.py`.
 

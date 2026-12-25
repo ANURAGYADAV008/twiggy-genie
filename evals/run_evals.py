@@ -472,8 +472,10 @@ def check_intent(
             for c in t["summary"]["tool_calls"]
             if c.get("ok") is not None
         ],
-        "first_sse_ms": timing.get("first_sse_ms"),
-        "t_total_ms": done.get("t_total_ms") or timing.get("t_total_ms"),
+        "first_sse_ms": done.get("t_first_sse_ms") if done.get("t_first_sse_ms") is not None else timing.get("first_sse_ms"),
+        "t_total_ms": done.get("t_total_ms") if done.get("t_total_ms") is not None else timing.get("t_total_ms"),
+        "client_first_sse_ms": timing.get("first_sse_ms"),
+        "client_total_ms": timing.get("t_total_ms"),
         "engine": done.get("engine"),
     }
 
@@ -593,6 +595,8 @@ def main() -> int:
 
     run_first = [float(r["first_sse_ms"]) for r in results if r.get("first_sse_ms") is not None]
     run_total = [float(r["t_total_ms"]) for r in results if r.get("t_total_ms") is not None]
+    run_client_first = [float(r["client_first_sse_ms"]) for r in results if r.get("client_first_sse_ms") is not None]
+    run_client_total = [float(r["client_total_ms"]) for r in results if r.get("client_total_ms") is not None]
     run_latency = {
         "count": len(results),
         "engines": sorted({r.get("engine") or "unknown" for r in results}),
@@ -604,6 +608,14 @@ def main() -> int:
             "avg": round(sum(run_total) / len(run_total), 2) if run_total else 0.0,
             "p95": _pct(run_total, 0.95),
             "max": round(max(run_total), 2) if run_total else 0.0,
+        },
+        "client_first_sse_ms": {
+            "avg": round(sum(run_client_first) / len(run_client_first), 2) if run_client_first else 0.0,
+            "p95": _pct(run_client_first, 0.95),
+        },
+        "client_total_ms": {
+            "avg": round(sum(run_client_total) / len(run_client_total), 2) if run_client_total else 0.0,
+            "p95": _pct(run_client_total, 0.95),
         },
     }
 

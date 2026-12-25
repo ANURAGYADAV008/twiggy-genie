@@ -1,5 +1,6 @@
 // Tiny API client for the Twiggy Genie backend (same origin in production, Vite proxy in dev).
 const TOKEN_KEY = "twiggy_genie_token";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 
 export function getToken() {
   try {
@@ -35,7 +36,7 @@ export async function api(path, { method = "GET", body, token, signal } = {}) {
   const authToken = token === undefined ? getToken() : token;
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, {
+  const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -83,7 +84,7 @@ export const fetchLatency = () => api("/api/metrics/latency?limit=20");
 export async function streamChat({ message, sessionId, source = "user", signal, onEvent }) {
   const body = sessionId ? { message, session_id: sessionId } : { message };
   if (source === "action") body.source = "action";
-  const res = await fetch("/api/chat", {
+  const res = await fetch(`${API_BASE}/api/chat`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

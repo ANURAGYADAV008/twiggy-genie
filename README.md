@@ -1,4 +1,8 @@
-# Twiggy Genie 🧞
+# Twiggy Genie
+
+**Live:** https://twiggy-genie-production-b66d2a3a.up.railway.app  
+**Repo:** https://github.com/ANURAGYADAV008/twiggy-genie  
+**MCP:** `https://twiggy-genie-production-b66d2a3a.up.railway.app/mcp` (Streamable HTTP + Bearer token)
 
 **A careful, diet-aware AI food-ordering agent for six Indian cities — chat, live tool trace, cart, voice, guardrails, MCP, and evals in one repo.**
 
@@ -83,7 +87,7 @@ twiggy-genie/
 │   ├── run_evals.py       # 40-intent end-to-end eval harness
 │   └── report.json        # latest run: 40/40 passed + latency summary
 ├── tests/
-│   └── test_core.py       # 63 tests: core, guardrails, auth, API, SSE, MCP, OpenAI engine (mocked), dish resolution, grounding
+│   └── test_core.py       # 70 tests: core, guardrails, auth, API, SSE, MCP, OpenAI engine (mocked), dish resolution, Jain/allergen taxonomy, grounding
 ├── logs/latency.jsonl     # append-only latency records (created at runtime)
 ├── README.md
 └── ARCHITECTURE.md
@@ -229,11 +233,18 @@ All `/api/*` endpoints except `/api/health`, `/health`, `/api/meta`, `/api/eval/
 | `GET` | `/api/metrics/latency/summary` | Aggregate latency summary only. |
 | `POST` | `/api/admin/reset-eval-users` | Delete ephemeral eval users created by `eval-token` (plus their sessions, carts, confirmations, orders and latency rows); the shared `eval-user` is kept. |
 
-### `POST /api/chat` SSE contract
+### `POST /api/eval/token` (live) & `POST /api/chat` SSE contract
+
+Mint an isolated bearer token with a flat profile against the live deployment (replace with `http://127.0.0.1:8000` for local dev):
 
 ```bash
-curl -N -X POST http://127.0.0.1:8000/api/chat \
-  -H "Authorization: Bearer twiggy-eval-token" \
+TOKEN=$(curl -s -X POST https://twiggy-genie-production-b66d2a3a.up.railway.app/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' \
+  | python -c "import sys,json; print(json.load(sys.stdin)['token'])")
+
+curl -N -X POST https://twiggy-genie-production-b66d2a3a.up.railway.app/api/chat \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: text/event-stream" \
   -d '{"message":"order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian"}'
@@ -260,8 +271,8 @@ Send a follow-up `"yes"` (or click the confirmation card) with the **same `sessi
 
 ## MCP server
 
-- **Endpoint:** `POST http://127.0.0.1:8000/mcp` (Streamable HTTP, stateless JSON responses).
-- **Auth:** `Authorization: Bearer <JWT or EVAL_TOKEN>`. Missing/invalid token → `401`.
+- **Endpoint:** `POST https://twiggy-genie-production-b66d2a3a.up.railway.app/mcp` (or `POST <your-domain>/mcp`; local dev: `http://127.0.0.1:8000/mcp`). Streamable HTTP, stateless JSON responses.
+- **Auth:** `Authorization: Bearer <your-token>` (from `POST /api/eval/token` or a JWT/configured `EVAL_TOKEN`). Missing/invalid token → `401`.
 - **Identity:** each MCP call is scoped to the user in the token; carts, confirmations and orders are per-user and profile guardrails apply exactly as in chat.
 
 | Tool | Required | Optional | Purpose |
@@ -281,22 +292,22 @@ Tool handlers return FastMCP `ToolResult` with JSON text content, structured con
 
 ```bash
 # 1) initialize
-curl -s -X POST http://127.0.0.1:8000/mcp \
-  -H "Authorization: Bearer twiggy-eval-token" \
+curl -s -X POST https://twiggy-genie-production-b66d2a3a.up.railway.app/mcp \
+  -H "Authorization: Bearer <your-token>" \
   -H "Accept: application/json, text/event-stream" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
 
 # 2) list tools
-curl -s -X POST http://127.0.0.1:8000/mcp \
-  -H "Authorization: Bearer twiggy-eval-token" \
+curl -s -X POST https://twiggy-genie-production-b66d2a3a.up.railway.app/mcp \
+  -H "Authorization: Bearer <your-token>" \
   -H "Accept: application/json, text/event-stream" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 
 # 3) call a tool
-curl -s -X POST http://127.0.0.1:8000/mcp \
-  -H "Authorization: Bearer twiggy-eval-token" \
+curl -s -X POST https://twiggy-genie-production-b66d2a3a.up.railway.app/mcp \
+  -H "Authorization: Bearer <your-token>" \
   -H "Accept: application/json, text/event-stream" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_restaurants","arguments":{"city":"Pune","max_price":350,"limit":2}}}'
@@ -306,34 +317,44 @@ curl -s -X POST http://127.0.0.1:8000/mcp \
 
 ### Connecting an MCP client
 
-Claude Code one-liner (Streamable HTTP + bearer header):
+**Claude Code:**
 
 ```bash
-claude mcp add --transport http twiggy-genie http://127.0.0.1:8000/mcp \
-  --header "Authorization: Bearer twiggy-eval-token"
+claude mcp add --transport http twiggy-genie \
+  https://twiggy-genie-production-b66d2a3a.up.railway.app/mcp \
+  --header "Authorization: Bearer <your-token>"
 ```
 
-Generic Streamable HTTP configuration (field names vary by client):
+**Codex CLI (`~/.codex/config.toml`):**
+
+```toml
+[mcp_servers.twiggy_genie]
+url = "https://twiggy-genie-production-b66d2a3a.up.railway.app/mcp"
+http_headers = { Authorization = "Bearer <your-token>" }
+```
+
+**Cursor / generic Streamable HTTP (`mcp.json`):**
 
 ```json
 {
   "mcpServers": {
     "twiggy-genie": {
       "type": "http",
-      "url": "http://127.0.0.1:8000/mcp",
-      "headers": { "Authorization": "Bearer twiggy-eval-token" }
+      "url": "https://twiggy-genie-production-b66d2a3a.up.railway.app/mcp",
+      "headers": { "Authorization": "Bearer <your-token>" }
     }
   }
 }
 ```
 
-Clients that only speak stdio can bridge with `mcp-remote`:
+**Stdio bridge (`mcp-remote`):**
 
 ```bash
-npx mcp-remote http://127.0.0.1:8000/mcp --header "Authorization: Bearer twiggy-eval-token"
+npx mcp-remote https://twiggy-genie-production-b66d2a3a.up.railway.app/mcp \
+  --header "Authorization: Bearer <your-token>"
 ```
 
-Start the backend first. Mint a per-user bearer token via `POST /api/eval/token` with `{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}` and pass the returned `token` as `Authorization: Bearer <token>` on `POST /mcp`.
+Mint a per-user bearer token via `POST https://twiggy-genie-production-b66d2a3a.up.railway.app/api/eval/token` with `{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}` and pass the returned `token` as `Authorization: Bearer <your-token>` (replace the host with `<your-domain>` or `http://127.0.0.1:8000` for self-hosted/local runs).
 
 ---
 
@@ -405,32 +426,28 @@ Run from the repository root `twiggy-genie/` (UTF-8 env avoids Windows console e
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 
-# 63 unit/integration tests (isolated temp DB; no server needed)
+# 70 unit/integration tests (isolated temp DB; no server needed)
 .\.venv\Scripts\python.exe -m pytest tests -q
 
 # 40-intent end-to-end eval (spawns its own uvicorn on a free port)
 .\.venv\Scripts\python.exe evals\run_evals.py
 
 # Useful eval options
-.\.venv\Scripts\python.exe evals\run_evals.py --base-url http://127.0.0.1:8000
+.\.venv\Scripts\python.exe evals\run_evals.py --base-url https://twiggy-genie-production-b66d2a3a.up.railway.app
 .\.venv\Scripts\python.exe evals\run_evals.py --ids 1,5,10
 .\.venv\Scripts\python.exe evals\run_evals.py --limit 10 --report evals\report-10.json
 ```
 
-**Latest results in this workspace (Engine: `local` deterministic planner)**
+**Latest measured results (server-side `t_first_sse_ms` ≤ `t_total_ms`, separated by engine)**
 
-| Suite | Result |
-| --- | --- |
-| `pytest tests -q` | **63 passed** |
-| `evals/run_evals.py` (`engine: local`) | **40 / 40 passed (100%)** |
-| Eval run agent latency (`run_latency`) | Reported separately from historical DB `LatencyLog` rows (which include earlier live `openai` turns with ~2.5s/step LLM calls that drove the mixed-history p95 of ~7.9s). |
+| Suite / Engine | Result | First SSE (avg / p95) | First token / TTFT (avg) | Total (avg / p95) |
+| --- | --- | --- | --- | --- |
+| `pytest tests -q` (offline, temp DB) | **70 / 70 passed** (`7.43s`) | — | — | — |
+| `evals/run_evals.py` (`engine: local`, fresh run in `evals/report.json`) | **40 / 40 passed (100%)** (`7.28s`) | `12.49 ms` / `17.75 ms` | — | `26.31 ms` / `44.94 ms` (max `45.03 ms`) |
+| Historical DB log (`engine: local`, `n=1300`) | — | `10.5 ms` / `19.4 ms` | `10.8 ms` | `22.4 ms` / `41.4 ms` |
+| Historical DB log (`engine: openai`, `gpt-4o-mini`, `n=195`) | — | `17.1 ms` / `38.6 ms` | `3,446.4 ms` | `5,822.4 ms` / `11,622.3 ms` |
 
-**OpenAI-engine benchmark (to be populated after live run with `OPENAI_API_KEY` set):**
-- Success rate: *TBD*
-- Guardrail violations: *TBD*
-- Avg tool calls / turn: *TBD*
-- Latency (TTFT / total): *TBD*
-- Estimated API cost: *TBD*
+*(Full 40-intent OpenAI-engine eval pass-rate and API cost are not yet measured; run `evals/run_evals.py` against a server with `OPENAI_API_KEY` set and no local bypass to populate them.)*
 
 Full per-intent details live in [`evals/report.json`](./evals/report.json). Each result includes the profile, expect rules, pass/fail, notes, session id, final order id and assistant reply.
 
@@ -469,7 +486,7 @@ Full per-intent details live in [`evals/report.json`](./evals/report.json). Each
 | `uvicorn app.main:app` → `ModuleNotFoundError: app` | Run from `backend/` (as shown) or pass `--app-dir backend`. |
 | `vite build` complains about missing esbuild binary | Run `npm rebuild esbuild` in `frontend/` (postinstall scripts may be blocked by npm policy). |
 | `/mcp` returns 404 | Make sure you are POSTing to `/mcp`; `/api/*` and `/` are separate. Restart with the latest `main.py` where MCP is mounted last. |
-| `/mcp` returns 401 | Add `Authorization: Bearer twiggy-eval-token` (or a valid JWT) and an `Accept` header containing `application/json, text/event-stream`. |
+| `/mcp` returns 401 | Add `Authorization: Bearer <your-token>` (from `POST /api/eval/token` or a valid JWT/configured `EVAL_TOKEN`) and an `Accept` header containing `application/json, text/event-stream`. |
 | Chat shows "OpenAI unavailable (AuthenticationError); using the built-in planner" | Your key, model, quota or network errored before any output; the local planner handled the turn. Check `OPENAI_API_KEY`, `OPENAI_MODEL`, billing and network. |
 | `.env` key is ignored | Real environment variables win over `.env` (root `.env` is read before `backend/.env`). Check for a stale `OPENAI_API_KEY` in the shell or `.env.example` still copied as `.env` without a key, then restart uvicorn. |
 | Windows console `UnicodeEncodeError` printing `₹` | Set `$env:PYTHONUTF8="1"; $env:PYTHONIOENCODING="utf-8"` before running scripts. |
